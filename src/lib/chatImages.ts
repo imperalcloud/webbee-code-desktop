@@ -48,6 +48,22 @@ export interface ChatImageSourceMessage {
   raw?: unknown;
 }
 
+export interface ChatImagePlaceholderItem {
+  id: string;
+  index: number;
+  total: number;
+  prompt?: string;
+  aspectRatio?: string;
+  size?: string;
+}
+
+export interface LiveImageGenerationState {
+  placeholders: ChatImagePlaceholderItem[];
+  readyImages: ChatInlineImageItem[];
+}
+
+const IMAGE_GEN_TOOL_RE = /(?:^|[.:/])generate_image$/i;
+const MARKDOWN_IMAGE_LINK_RE = /\[([^\]]+\.(?:png|jpe?g|webp|gif|avif|bmp))\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\s*\)(?:\s*\(document_id=(\d+)\))?/gi;
 const MARKDOWN_IMAGE_RE = /!\[([^\]]*)\]\(\s*(<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\s*\)/g;
 const DATA_URL_EXT_MAP: Readonly<Record<string, string>> = {
   'image/png': 'png',
@@ -99,6 +115,11 @@ function isAuthGatedFileBusUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   if (!/\/v1\/files\/[^/?#]+\/content(?:[?#]|$)/i.test(url)) return false;
   return !/[?&](sig|signature|token|expires)=/i.test(url);
+}
+
+function isOneTimeSignedFileBusUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return /\/v1\/files\/signed\/[^/?#]+/i.test(url);
 }
 
 function readNumber(obj: Record<string, unknown> | null, ...keys: string[]): number | undefined {
@@ -229,7 +250,10 @@ export function extractChatInlineImages(message: ChatImageSourceMessage): ChatIn
     const base64 = readString(obj, 'data_base64', 'dataBase64', 'b64_json', 'base64');
     const constructedUrl = rawUrl || (base64 ? buildBase64DataUrl(base64, mime || 'image/png') : '');
     const resolvedUrl = resolveMaybeRelativeUrl(constructedUrl) ?? undefined;
-    const safeUrl = isAuthGatedFileBusUrl(resolvedUrl) ? undefined : resolvedUrl;
+    const safeUrl =
+      isAuthGatedFileBusUrl(resolvedUrl) || (isRealFileId && isOneTimeSignedFileBusUrl(resolvedUrl))
+        ? undefined
+        : resolvedUrl;
     const rawName = readString(obj, 'name', 'filename', 'file_name', 'title');
     const alt = readString(obj, 'alt', 'caption', 'prompt') || rawName;
     const prompt = readString(obj, 'prompt', 'revised_prompt') || undefined;
@@ -332,7 +356,121 @@ export function extractChatInlineImages(message: ChatImageSourceMessage): ChatIn
     }
   }
 
+  // 4. Plain markdown links to generated images (e.g. `[image.png](https://.../v1/files/signed/...) (document_id=1234)`)
+  if (body && body.includes('](')) {
+    MARKDOWN_IMAGE_LINK_RE.lastIndex = 0;
+    let linkMatch: RegExpExecArray | null;
+    while ((linkMatch = MARKDOWN_IMAGE_LINK_RE.exec(body)) !== null) {
+      // Skip if this was actually a `![...](...)` image already handled above
+      if (linkMatch.index > 0 && body[linkMatch.index - 1] === '!') continue;
+      const label = (linkMatch[1] || '').trim();
+      let rawUrl = (linkMatch[2] || '').trim();
+      if (rawUrl.startsWith('<') && rawUrl.endsWith('>')) {
+        rawUrl = rawUrl.slice(1, -1).trim();
+      }
+      const explicitDocId = (linkMatch[3] || '').trim() || undefined;
+      const busMatch = rawUrl.match(/\/v1\/files\/([^/?#]+)\/content(?:[?#]|$)/i);
+      const busFileId = explicitDocId || (busMatch ? decodeURIComponent(busMatch[1]) : undefined);
+      const resolvedUrl = resolveMaybeRelativeUrl(rawUrl);
+      const isOneTime = isOneTimeSignedFileBusUrl(resolvedUrl);
+      const directUrl =
+        resolvedUrl && !isAuthGatedFileBusUrl(resolvedUrl) && !(busFileId && isOneTime)
+          ? resolvedUrl
+          : undefined;
+      if (!busFileId && !directUrl) continue;
+      const name = label || inferImageNameFromUrl(resolvedUrl || rawUrl, '');
+      register({
+        id: busFileId ? `bus:${busFileId}` : `url:${directUrl}`,
+        name,
+        alt: name,
+        fileId: busFileId,
+        url: directUrl,
+        source: role === 'assistant' ? 'generated' : 'markdown',
+        messageId: message.id,
+        role,
+        createdAt: message.created_at,
+      });
+    }
+  }
+
   return Array.from(results.values());
+}
+
+/**
+ * Inspects live turn activity entries (`ActivityGroupEntry[]`) for active or completed
+ * `generate_image` tool calls so `ChatLiveTurn` renders Codex-style placeholders while
+ * generating and transitions straight into inline image cards as soon as results arrive.
+ */
+export function extractLiveImageGenerationState(
+  steps: readonly {
+    id?: string;
+    kind?: string;
+    tool?: string;
+    args?: Record<string, unknown>;
+    ok?: boolean;
+    output?: string;
+    summary?: string;
+    attachments?: unknown;
+    result?: unknown;
+  }[]
+): LiveImageGenerationState {
+  const placeholders: ChatImagePlaceholderItem[] = [];
+  const readyMap = new Map<string, ChatInlineImageItem>();
+
+  for (let sIdx = 0; sIdx < steps.length; sIdx++) {
+    const step = steps[sIdx];
+    if (!step || step.kind !== 'tool') continue;
+    const toolName = (step.tool || '').trim();
+    if (!IMAGE_GEN_TOOL_RE.test(toolName)) continue;
+
+    const args = asRecord(step.args);
+    const prompt = readString(args, 'prompt') || undefined;
+    const aspectRatio = readString(args, 'aspect_ratio', 'aspectRatio') || undefined;
+    const size = readString(args, 'size') || undefined;
+    const rawCount = args ? (args.count ?? args.n) : undefined;
+    const parsedCount =
+      typeof rawCount === 'number' && Number.isFinite(rawCount)
+        ? Math.floor(rawCount)
+        : typeof rawCount === 'string' && /^\d+$/.test(rawCount.trim())
+          ? parseInt(rawCount.trim(), 10)
+          : 1;
+    const count = Math.max(1, Math.min(4, parsedCount || 1));
+
+    if (step.ok === undefined) {
+      for (let i = 0; i < count; i++) {
+        placeholders.push({
+          id: `${step.id || `img_step_${sIdx}`}_${i}`,
+          index: i + 1,
+          total: count,
+          prompt,
+          aspectRatio,
+          size,
+        });
+      }
+      continue;
+    }
+
+    if (step.ok === true) {
+      const resultObj = asRecord(step.result);
+      const extracted = extractChatInlineImages({
+        id: step.id || `img_step_${sIdx}`,
+        role: 'assistant',
+        content: typeof step.output === 'string' ? step.output : undefined,
+        attachments: step.attachments ?? resultObj?.attachments,
+        metadata: resultObj ?? undefined,
+      });
+      for (const img of extracted) {
+        if (!readyMap.has(img.id)) {
+          readyMap.set(img.id, { ...img, prompt: img.prompt || prompt });
+        }
+      }
+    }
+  }
+
+  return {
+    placeholders,
+    readyImages: Array.from(readyMap.values()),
+  };
 }
 
 /**
@@ -399,13 +537,15 @@ export async function resolveChatImageSrc(
     skipSignedUrl?: boolean;
   }
 ): Promise<string | null> {
-  const direct = !deps?.skipSignedUrl ? resolveMaybeRelativeUrl(image.url) : null;
-  if (direct && !isAuthGatedFileBusUrl(direct)) return direct;
-
   const fileId = image.fileId?.trim();
+  const direct = !deps?.skipSignedUrl ? resolveMaybeRelativeUrl(image.url) : null;
+  if (direct && !isAuthGatedFileBusUrl(direct) && !(fileId && isOneTimeSignedFileBusUrl(direct))) {
+    return direct;
+  }
+
   if (!fileId) return null;
 
-  const cacheKey = deps?.skipSignedUrl ? `content:${fileId}` : fileId;
+  const cacheKey = fileId;
   const cached = resolvedBusUrlCache.get(cacheKey);
   if (cached) return cached;
 
@@ -416,19 +556,8 @@ export async function resolveChatImageSrc(
   const contentFn = deps?.getFileContent ?? getBusFileContent;
 
   const promise = (async () => {
-    if (!deps?.skipSignedUrl) {
-      try {
-        const signed = await signFn(fileId, 900);
-        const safeSigned = resolveMaybeRelativeUrl(signed.ok ? signed.url : null);
-        if (safeSigned && !isAuthGatedFileBusUrl(safeSigned)) {
-          resolvedBusUrlCache.set(cacheKey, safeSigned);
-          return safeSigned;
-        }
-      } catch {
-        // fall through to content endpoint
-      }
-    }
-
+    // Prefer authenticated /v1/files/{id}/content bytes -> reusable data URL:
+    // unlike /v1/files/signed/{token} (one-time nonce, 410 on second open), content stays reopenable forever.
     try {
       const raw = await contentFn(fileId);
       if (raw.ok && raw.data_base64) {
@@ -441,8 +570,25 @@ export async function resolveChatImageSrc(
         }
       }
     } catch {
-      // return null
+      // fall through to signed URL fallback
     }
+
+    if (!deps?.skipSignedUrl) {
+      try {
+        const signed = await signFn(fileId, 900);
+        const safeSigned = resolveMaybeRelativeUrl(signed.ok ? signed.url : null);
+        if (safeSigned && !isAuthGatedFileBusUrl(safeSigned)) {
+          // Do not cache one-time signed URLs across re-opens (their nonce is spent on first load)
+          if (!isOneTimeSignedFileBusUrl(safeSigned)) {
+            resolvedBusUrlCache.set(cacheKey, safeSigned);
+          }
+          return safeSigned;
+        }
+      } catch {
+        // return null
+      }
+    }
+
     return null;
   })().finally(() => {
     inflightBusResolutions.delete(cacheKey);

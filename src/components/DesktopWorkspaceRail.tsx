@@ -95,11 +95,6 @@ import { lookupDeviceCode } from '../features/verification/deviceLookup';
 import { canReleaseOnThisDevice } from '../lib/deviceRelease';
 import { currentLocale, tx } from '../lib/i18n';
 import { resolvePinned } from '../lib/pinnedApps';
-import {
-  getDesktopBrowserState,
-  subscribeDesktopBrowser,
-  toggleDesktopBrowser,
-} from '../lib/desktopBrowser';
 
 type TopRailPopoverKind = 'activity' | 'notifications' | 'security' | null;
 type BottomRailPopoverKind = 'credits' | 'byollm' | 'account';
@@ -479,21 +474,6 @@ export const DesktopWorkspaceRail: React.FC = () => {
   }));
 
   const rootRef = useRef<HTMLDivElement>(null);
-
-  const [browserSnap, setBrowserSnap] = useState<{ open: boolean; agentActive: boolean }>(() => {
-    const s = getDesktopBrowserState();
-    return { open: s.open, agentActive: s.agentControl.active };
-  });
-  useEffect(() => {
-    return subscribeDesktopBrowser(() => {
-      const s = getDesktopBrowserState();
-      setBrowserSnap((prev) =>
-        prev.open === s.open && prev.agentActive === s.agentControl.active
-          ? prev
-          : { open: s.open, agentActive: s.agentControl.active }
-      );
-    });
-  }, []);
 
   const effectiveCloudByollm = useMemo(() => {
     if (isPreviewRuntime()) {
@@ -1417,22 +1397,6 @@ export const DesktopWorkspaceRail: React.FC = () => {
               />
               {(securityPendingCount > 0 || isPreviewRuntime()) && (
                 <span className="ws-4173-rail-dot is-red" aria-hidden="true" />
-              )}
-            </span>
-            <span className="ws-4173-rail-btn-wrap">
-              <WorkspaceRailButton
-                data-testid="rail-browser-btn"
-                icon={<Globe className="h-4 w-4" />}
-                label={tx('desktopBrowser.title')}
-                tooltip={tx('desktopBrowser.title')}
-                active={browserSnap.open}
-                onClick={() => {
-                  closeAnyPopover();
-                  toggleDesktopBrowser();
-                }}
-              />
-              {browserSnap.agentActive && (
-                <span className="ws-4173-rail-dot is-yellow" aria-hidden="true" />
               )}
             </span>
           </>

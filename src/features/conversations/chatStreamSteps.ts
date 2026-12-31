@@ -38,6 +38,10 @@ export function liveTurnLine(steps: ActivityGroupEntry[], phase?: string | null)
 
 const LIVE_PHASES = new Set(['context', 'memory', 'thinking', 'planning', 'routing', 'executing', 'generating', 'streaming', 'render', 'verifying', 'checking']);
 
+type ActivityEntryWithAttachments = ActivityGroupEntry & {
+  attachments?: Array<Record<string, unknown>>;
+};
+
 export function completePendingSteps(
   steps: ActivityGroupEntry[],
   nowMs: number,
@@ -433,19 +437,28 @@ export function appendChatStreamStep(
       }
     }
 
+    const rawAttachments = Array.isArray(data.attachments)
+      ? (data.attachments.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')))
+      : Array.isArray(resObj?.attachments)
+        ? (resObj.attachments.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')))
+        : undefined;
+    const attachmentsVal = rawAttachments && rawAttachments.length > 0 ? rawAttachments : undefined;
+
     if (idx >= 0) {
-      const prev = steps[idx];
-      steps[idx] = {
+      const prev = steps[idx] as ActivityEntryWithAttachments;
+      const updated: ActivityEntryWithAttachments = {
         ...prev,
         ok: okVal,
         summary: prev.summary || summaryVal,
         output: outputVal ?? prev.output,
+        attachments: attachmentsVal ?? prev.attachments,
         durationMs:
           typeof data.duration_ms === 'number'
             ? data.duration_ms
             : prev.durationMs ??
               (typeof prev.timestamp === 'number' ? Math.max(0, nowMs - prev.timestamp) : undefined),
       };
+      steps[idx] = updated;
       return { phase: 'working', changed: true };
     }
 
@@ -454,16 +467,18 @@ export function appendChatStreamStep(
       return { phase: 'working', changed: false };
     }
 
-    steps.push({
+    const created: ActivityEntryWithAttachments = {
       id: rawId || `tool_res_${nowMs}_${steps.length}`,
       kind: 'tool',
       tool: rawTool || 'tool',
       ok: okVal,
       summary: summaryVal,
       output: outputVal,
+      attachments: attachmentsVal,
       durationMs: typeof data.duration_ms === 'number' ? data.duration_ms : undefined,
       timestamp: nowMs,
-    });
+    };
+    steps.push(created);
     return { phase: 'working', changed: true };
   }
 

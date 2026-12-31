@@ -51,11 +51,13 @@ export const RemoteControlModal: React.FC<RemoteControlModalProps> = ({
           ? tx('remoteControlPanel.remote_control_of_this_session')
           : tx('remoteControlPanel.remote_control_of_all_sessions')
       }
-      onClick={onClose}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="fixed inset-0 scrim backdrop-blur-xs" aria-hidden="true" />
       <div
-        className="relative z-10 w-full max-w-md imp-modal-scroll-card overflow-y-auto surface-overlay p-4"
+        className="imp-modal-card w-full max-w-md imp-modal-scroll-card overflow-y-auto surface-overlay p-4"
+        onMouseDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="absolute top-2.5 right-2.5">

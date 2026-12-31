@@ -13,6 +13,9 @@ import { UiMarkdown } from '../../lib/ui-helpers';
 import { liveTurnLine } from './chatStreamSteps';
 import { tx, txCount } from '../../lib/i18n';
 import { classifySurfaceGroup, normalizeGatewaySurface } from '../../lib/surfaces';
+import { extractLiveImageGenerationState, type ChatInlineImageItem } from '../../lib/chatImages';
+import type { DesktopFileItem } from '../../lib/chatFilesPanel';
+import { ChatImagePlaceholders, ChatInlineImages } from '../../components/ChatInlineImages';
 
 /*
  * One chat feed for every chat on the desktop (owner 12-18: "the agents' chat must be exactly the chat - no second
@@ -134,8 +137,19 @@ export const ChatLiveTurn: React.FC<{
   steps?: ActivityGroupEntry[];
   stepsOpen?: boolean;
   onToggleSteps?: () => void;
-}> = ({ streamingText = '', line, steps = [], stepsOpen = false, onToggleSteps }) => {
+  onOpenFileViewer?: (file: DesktopFileItem) => void;
+  onEditOrRegenerateImage?: (image: ChatInlineImageItem) => void;
+}> = ({
+  streamingText = '',
+  line,
+  steps = [],
+  stepsOpen = false,
+  onToggleSteps,
+  onOpenFileViewer,
+  onEditOrRegenerateImage,
+}) => {
   const work = turnSteps(steps);
+  const liveImages = extractLiveImageGenerationState(steps);
   return (
   <div className="flex justify-start mt-4" data-testid="live-turn">
     <div className={`${AVATAR_GUTTER} items-start pt-0.5`}>
@@ -162,6 +176,16 @@ export const ChatLiveTurn: React.FC<{
             </div>
           </div>
         </div>
+      )}
+      {liveImages.readyImages.length > 0 && (
+        <ChatInlineImages
+          images={liveImages.readyImages}
+          onOpenViewer={onOpenFileViewer}
+          onEditOrRegenerate={onEditOrRegenerateImage}
+        />
+      )}
+      {liveImages.placeholders.length > 0 && (
+        <ChatImagePlaceholders placeholders={liveImages.placeholders} />
       )}
       {work.length > 0 && onToggleSteps && (
         <div className="flex min-h-6 items-center gap-1.5 text-2xs text-subtle">

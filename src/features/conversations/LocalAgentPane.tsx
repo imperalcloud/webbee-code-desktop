@@ -3,11 +3,16 @@ import { AgentRightSidebar } from '../../components/AgentRightSidebar';
 import { AttachedResourceRow } from '../../components/AttachedResourceRow';
 import { DesktopComposerIsland } from '../../components/DesktopComposerIsland';
 import {
-  DesktopChatOutline,
   type ChatOutlineSection,
   type ChatPinnedItem,
 } from '../../components/DesktopChatOutline';
-import { ChatSelectionToolbar, type ChatSelectionPayload } from '../../components/ChatSelectionToolbar';
+import { type ChatSelectionPayload } from '../../components/ChatSelectionToolbar';
+import {
+  ChatMessagePinButton,
+  UnifiedChatFeedRegion,
+  UnifiedChatStage,
+  scrollToChatMessage,
+} from '../../components/UnifiedChatStage';
 import { buildAgentTimelineOutlineSections } from '../../lib/chatOutline';
 import type { PairableAgentOption } from '../../components/ComposerPairAgentControl';
 import { OsFileAccessBanner } from '../../components/OsFileAccessBanner';
@@ -84,7 +89,6 @@ import {
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
-  Pin,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -130,10 +134,9 @@ import {
 } from '../../lib/chatFilesPanel';
 import {
   ensureDesktopBrowserEventBridge,
-  getDesktopBrowserState,
-  subscribeDesktopBrowser,
   syncAgentBrowserFromActivities,
 } from '../../lib/desktopBrowser';
+import { ChatTopbarBrowserButton } from '../../components/DesktopEmbeddedBrowser';
 import {
   buildImageRevisePrompt,
   extractChatInlineImages,
@@ -336,21 +339,9 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     if (wsLayout) wsLayout.setRightCollapsed(true);
     else setRightSidebarOpen(false);
   }, [wsLayout]);
-  const openRightSidebar = useCallback(() => {
-    if (wsLayout) wsLayout.setRightCollapsed(false);
-    else setRightSidebarOpen(true);
-  }, [wsLayout]);
-  const lastBrowserAutoOpenRevRef = useRef<number>(getDesktopBrowserState().autoOpenRevision);
   useEffect(() => {
     ensureDesktopBrowserEventBridge();
-    return subscribeDesktopBrowser(() => {
-      const rev = getDesktopBrowserState().autoOpenRevision;
-      if (rev > lastBrowserAutoOpenRevRef.current) {
-        lastBrowserAutoOpenRevRef.current = rev;
-        openRightSidebar();
-      }
-    });
-  }, [openRightSidebar]);
+  }, []);
   const [renamingTitle, setRenamingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(session.title);
   const [folderPopoverOpen, setFolderPopoverOpen] = useState(false);
@@ -445,7 +436,6 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   const bottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [timelineScrollEl, setTimelineScrollEl] = useState<HTMLDivElement | null>(null);
-  const [outlineExpanded, setOutlineExpanded] = useState(false);
   const [flashedMsgId, setFlashedMsgId] = useState<string | null>(null);
   const [pinsRevision, setPinsRevision] = useState<number>(() => getChatPinsRevision());
   useEffect(() => subscribeChatPins(() => setPinsRevision(getChatPinsRevision())), []);
@@ -521,20 +511,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
     return items;
   }, [session.timeline, pinnedMsgIds, pinnedExcerpts, formatTimelineTime]);
   const handleJumpToMessage = useCallback((msgId: string) => {
-    const container = timelineScrollRef.current;
-    if (!container) return;
-    const target = container.querySelector<HTMLElement>(
-      `[data-chat-msg-id="${CSS.escape(msgId)}"]`
-    );
-    if (target) {
-      const topClearance = 76;
-      const containerRect = container.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
-      const nextTop = Math.max(
-        0,
-        container.scrollTop + (targetRect.top - containerRect.top) - topClearance
-      );
-      container.scrollTo({ top: nextTop, behavior: 'auto' });
+    if (scrollToChatMessage(timelineScrollRef.current, msgId, 76)) {
       setFlashedMsgId(msgId);
       window.setTimeout(() => {
         setFlashedMsgId((cur) => (cur === msgId ? null : cur));
@@ -820,9 +797,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
   }, []);
   useExclusivePopover('agent-more', moreOpen, () => setMoreOpen(false), moreRootRef);
   const headerRowRef = useRef<HTMLDivElement>(null);
-  const diffBtnRef = useRef<HTMLButtonElement>(null);
   const diffPanelRef = useRef<HTMLDivElement>(null);
-  useExclusivePopover('agent-diff', Boolean(gitDiffPanel), () => setGitDiffPanel(null), [diffBtnRef, diffPanelRef]);
+  useExclusivePopover('agent-diff', Boolean(gitDiffPanel), () => setGitDiffPanel(null), [moreRootRef, diffPanelRef]);
   // every id this agent is known by - a share may be given to any of them
   const agentIdList = useMemo(
     () => [session.remoteSessionId, session.id, session.activeRunId].filter(Boolean) as string[],
@@ -1502,7 +1478,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       data-testid="local-agent-pane"
       data-session-slot={session.slotId}
     >
-      <div className={`relative flex-1 min-w-0 min-h-0 flex flex-col ws-4173-chat-stage-wrap${outlineExpanded ? ' is-outline-open' : ''}`}>
+      <UnifiedChatStage>
       {/* Dynamic Translucent Session Header Bar (4-zone WorkspaceTopbar or legacy fallback) */}
       {(() => {
         const renameInputSlot = renamingTitle ? (
@@ -1652,27 +1628,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
               )}
             </PortalPopover>
 
-            {hasLocalFolder && (
-              <Button
-                ref={diffBtnRef}
-                size="xs"
-                data-testid="agent-diff-toggle-btn"
-                onClick={() => {
-                  if (gitDiffPanel) {
-                    setGitDiffPanel(null);
-                  } else {
-                    void handleLoadGitDiff();
-                  }
-                }}
-                loading={loadingDiff}
-                aria-pressed={Boolean(gitDiffPanel)}
-                className={gitDiffPanel ? 'state-selected' : ''}
-                title={tx('localAgentPane.what_the_agent_changed_files')}
-                leading={<FileDiff className="h-3 w-3" />}
-              >
-                <span className="hidden sm:inline">{tx('localAgentPane.changes')}</span>
-              </Button>
-            )}
+            <ChatTopbarBrowserButton />
 
             <div ref={setMoreRoot} className="relative">
               <KitMenu
@@ -1693,6 +1649,16 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                   />
                 )}
                 items={[
+                  ...(hasLocalFolder
+                    ? [{
+                        label: tx('localAgentPane.changes'),
+                        icon: <FileDiff className="h-3.5 w-3.5" />,
+                        onSelect: () => {
+                          if (gitDiffPanel) setGitDiffPanel(null);
+                          else void handleLoadGitDiff();
+                        },
+                      }]
+                    : []),
                   ...(hasLocalAccess
                     ? [{ label: tx('localAgentPane.terminal'), icon: <TerminalIcon className="h-3.5 w-3.5" />, shortcut: '⌘J', onSelect: () => setTerminalOpen((v) => !v) }]
                     : []),
@@ -2127,26 +2093,18 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
       })()}
 
       {/* Agent Execution Timeline */}
-      <div className={`ws-4173-feed-region${wsLayout && agentOutlineSections.length > 0 ? ' has-outline' : ''}`}>
-      {wsLayout && session.timeline.length > 0 && (
-        <>
-          <DesktopChatOutline
-            sections={agentOutlineSections}
-            pins={agentPinnedItems}
-            scrollEl={timelineScrollEl}
-            onJumpToMessage={handleJumpToMessage}
-            onRemovePin={togglePinMessage}
-            onExpandedChange={setOutlineExpanded}
-          />
-          <ChatSelectionToolbar
-            containerEl={timelineScrollEl}
-            onQuote={handleQuoteSelection}
-            onPinExcerpt={handlePinSelectionExcerpt}
-            onUnpinExcerpt={togglePinMessage}
-            pinnedExcerpts={pinnedExcerpts}
-          />
-        </>
-      )}
+      <UnifiedChatFeedRegion
+        showOutline={Boolean(wsLayout && session.timeline.length > 0)}
+        sections={agentOutlineSections}
+        pins={agentPinnedItems}
+        scrollEl={timelineScrollEl}
+        onJumpToMessage={handleJumpToMessage}
+        onRemovePin={togglePinMessage}
+        onQuoteSelection={handleQuoteSelection}
+        onPinExcerpt={handlePinSelectionExcerpt}
+        onUnpinExcerpt={togglePinMessage}
+        pinnedExcerpts={pinnedExcerpts}
+      >
       <ChatFeed
         testId="local-agent-timeline"
         layout={wsLayout ? 'workspace' : 'standard'}
@@ -2384,18 +2342,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       speakLabel={t('chat.voice_speak')}
                       actionsExtra={
                         wsLayout ? (
-                          <button
-                            type="button"
-                            data-testid={`msg-pin-btn-${item.id}`}
-                            data-action="pin"
-                            className={`ws-4173-msg-pin-btn${isPinnedMsg ? ' is-pinned' : ''}`}
-                            aria-label={isPinnedMsg ? tx('workspace.outline.remove_pin') : tx('workspace.outline.pinned_title')}
-                            aria-pressed={isPinnedMsg}
-                            title={isPinnedMsg ? tx('workspace.outline.remove_pin') : tx('workspace.outline.pinned_title')}
-                            onClick={() => togglePinMessage(item.id)}
-                          >
-                            <Pin className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          <ChatMessagePinButton
+                            messageId={item.id}
+                            pinned={isPinnedMsg}
+                            onToggle={togglePinMessage}
+                          />
                         ) : undefined
                       }
                       onHoverChange={(h) => setHoveredItemId((cur) => (h ? item.id : cur === item.id ? null : cur))}
@@ -2508,18 +2459,11 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       speakLabel={t('chat.voice_speak')}
                       actionsExtra={
                         wsLayout ? (
-                          <button
-                            type="button"
-                            data-testid={`msg-pin-btn-${item.id}`}
-                            data-action="pin"
-                            className={`ws-4173-msg-pin-btn${isPinnedMsg ? ' is-pinned' : ''}`}
-                            aria-label={isPinnedMsg ? tx('workspace.outline.remove_pin') : tx('workspace.outline.pinned_title')}
-                            aria-pressed={isPinnedMsg}
-                            title={isPinnedMsg ? tx('workspace.outline.remove_pin') : tx('workspace.outline.pinned_title')}
-                            onClick={() => togglePinMessage(item.id)}
-                          >
-                            <Pin className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          <ChatMessagePinButton
+                            messageId={item.id}
+                            pinned={isPinnedMsg}
+                            onToggle={togglePinMessage}
+                          />
                         ) : undefined
                       }
                       onHoverChange={(h) => setHoveredItemId((cur) => (h ? item.id : cur === item.id ? null : cur))}
@@ -2604,6 +2548,8 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
                       steps={liveSteps}
                       stepsOpen={openStepsId === LIVE_STEPS_ID}
                       onToggleSteps={() => toggleSteps(LIVE_STEPS_ID)}
+                      onOpenFileViewer={setActiveFileViewer}
+                      onEditOrRegenerateImage={handleEditOrRegenerateImage}
                     />
                   )}
                 </div>
@@ -2611,7 +2557,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
             })()
           : null}
       </ChatFeed>
-      </div>
+      </UnifiedChatFeedRegion>
 
       {/* A command the agent waits for can go to the background (Ctrl+Shift+B / ⌘⇧B, shown when possible) + active background jobs */}
       {(heldHere.length > 0 || runningJobsHere.length > 0 || backgroundNotes.length > 0) && (
@@ -3187,7 +3133,7 @@ export const LocalAgentPane: React.FC<LocalAgentPaneProps> = ({
           </div>
         </div>
       )}
-      </div>
+      </UnifiedChatStage>
 
       {/* Collapsible Right Inspector Sidebar (closed by default; houses Execution Plan, Workspace, Rooms & Access) */}
       <AgentRightSidebar

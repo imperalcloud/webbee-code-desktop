@@ -3,6 +3,7 @@ import {
   buildImageRevisePrompt,
   chatInlineImageToDesktopFile,
   extractChatInlineImages,
+  extractLiveImageGenerationState,
   isInlineImageAttachment,
   resetChatImageCacheForTests,
   resolveChatImageSrc,
@@ -135,38 +136,41 @@ describe('chatImages - inline generated & attached chat images (#103)', () => {
     ).toContain('Dark obsidian hero with warm amber accent');
   });
 
-  it('resolves File Bus images via signed-url first, falls back to base64 content, and caches results', async () => {
+  it('resolves File Bus images via reusable authenticated content first, falls back to signed-url, and caches results', async () => {
+    const getFileContent = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        mime: 'image/png',
+        data_base64: 'iVBORw0KGgo=',
+      })
+      .mockResolvedValueOnce({ ok: false, error: 'content unavailable' });
     const createSignedUrl = vi
       .fn()
-      .mockResolvedValueOnce({ ok: true, url: 'https://auth.imperal.io/signed/img1.png' })
-      .mockResolvedValueOnce({ ok: false, error: 'signed url unavailable' });
-    const getFileContent = vi.fn().mockResolvedValueOnce({
-      ok: true,
-      mime: 'image/png',
-      data_base64: 'iVBORw0KGgo=',
-    });
+      .mockResolvedValueOnce({ ok: true, url: 'https://auth.imperal.io/v1/files/f_fallback_2/temp?sig=ok' });
 
-    // 1. Signed URL success + cache hit on second call
+    // 1. Authenticated content success + cache hit on second call (never burns one-time signed links)
     const first = await resolveChatImageSrc(
-      { fileId: 'f_signed_1', mime: 'image/png' },
+      { fileId: 'f_bus_1', mime: 'image/png' },
       { createSignedUrl, getFileContent }
     );
-    expect(first).toBe('https://auth.imperal.io/signed/img1.png');
+    expect(first).toBe('data:image/png;base64,iVBORw0KGgo=');
 
     const cached = await resolveChatImageSrc(
-      { fileId: 'f_signed_1', mime: 'image/png' },
+      { fileId: 'f_bus_1', mime: 'image/png' },
       { createSignedUrl, getFileContent }
     );
-    expect(cached).toBe('https://auth.imperal.io/signed/img1.png');
-    expect(createSignedUrl).toHaveBeenCalledTimes(1);
+    expect(cached).toBe('data:image/png;base64,iVBORw0KGgo=');
+    expect(getFileContent).toHaveBeenCalledTimes(1);
+    expect(createSignedUrl).not.toHaveBeenCalled();
 
-    // 2. Signed URL failure -> base64 content fallback
+    // 2. Content failure -> signed URL fallback
     const fallback = await resolveChatImageSrc(
       { fileId: 'f_fallback_2', mime: 'image/png' },
       { createSignedUrl, getFileContent }
     );
-    expect(fallback).toBe('data:image/png;base64,iVBORw0KGgo=');
-    expect(getFileContent).toHaveBeenCalledTimes(1);
+    expect(fallback).toBe('https://auth.imperal.io/v1/files/f_fallback_2/temp?sig=ok');
+    expect(createSignedUrl).toHaveBeenCalledTimes(1);
 
     // 3. Unsafe SVG data URL rejected
     const unsafe = await resolveChatImageSrc({
@@ -175,11 +179,11 @@ describe('chatImages - inline generated & attached chat images (#103)', () => {
     expect(unsafe).toBeNull();
   });
 
-  it('extracts numeric file_ids and treats auth-gated /v1/files/{id}/content URLs as File Bus images', async () => {
+  it('extracts numeric file_ids, strips one-time signed links when file_id is known, and resolves via reusable content', async () => {
     const images = extractChatInlineImages({
       id: 'msg_gen_num',
       role: 'assistant',
-      content: 'Generated ![Preview](/v1/files/4299/content)',
+      content: 'Generated ![Preview](/v1/files/4299/content) and [render2.jpg](https://auth.imperal.io/v1/files/signed/one-time-tok) (document_id=7691)',
       attachments: [
         {
           file_id: 4299,
@@ -190,7 +194,7 @@ describe('chatImages - inline generated & attached chat images (#103)', () => {
       ],
     });
 
-    expect(images).toHaveLength(1);
+    expect(images).toHaveLength(2);
     expect(images[0]).toMatchObject({
       id: 'bus:4299',
       fileId: '4299',
@@ -198,19 +202,60 @@ describe('chatImages - inline generated & attached chat images (#103)', () => {
       mime: 'image/png',
       url: undefined,
     });
+    expect(images[1]).toMatchObject({
+      id: 'bus:7691',
+      fileId: '7691',
+      name: 'render2.jpg',
+      url: undefined,
+    });
 
-    const createSignedUrl = vi
-      .fn()
-      .mockResolvedValueOnce({ ok: true, url: 'https://auth.imperal.io/v1/files/4299/signed?sig=abc' });
-    const getFileContent = vi.fn();
+    const getFileContent = vi.fn().mockResolvedValueOnce({
+      ok: true,
+      mime: 'image/png',
+      data_base64: 'iVBORw0KGgo=',
+    });
+    const createSignedUrl = vi.fn();
 
     const resolved = await resolveChatImageSrc(images[0], {
       createSignedUrl,
       getFileContent,
     });
-    expect(resolved).toBe('https://auth.imperal.io/v1/files/4299/signed?sig=abc');
-    expect(createSignedUrl).toHaveBeenCalledWith('4299', 900);
-    expect(getFileContent).not.toHaveBeenCalled();
+    expect(resolved).toBe('data:image/png;base64,iVBORw0KGgo=');
+    expect(getFileContent).toHaveBeenCalledWith('4299');
+    expect(createSignedUrl).not.toHaveBeenCalled();
+  });
+
+  it('produces Codex-style live placeholders for multi-image generate_image calls and transitions to ready images', () => {
+    const pending = extractLiveImageGenerationState([
+      {
+        id: 'call_img_3',
+        kind: 'tool',
+        tool: 'generate_image',
+        args: { prompt: 'Three minimalist posters', count: 3, aspect_ratio: '16:9' },
+      },
+    ]);
+    expect(pending.placeholders).toHaveLength(3);
+    expect(pending.placeholders[0]).toMatchObject({ index: 1, total: 3, prompt: 'Three minimalist posters' });
+    expect(pending.placeholders[2]).toMatchObject({ index: 3, total: 3 });
+    expect(pending.readyImages).toHaveLength(0);
+
+    const finished = extractLiveImageGenerationState([
+      {
+        id: 'call_img_3',
+        kind: 'tool',
+        tool: 'generate_image',
+        args: { prompt: 'Three minimalist posters', count: 3 },
+        ok: true,
+        attachments: [
+          { file_id: '7691', name: 'poster-1.png', mime_type: 'image/png', url: 'https://auth.imperal.io/v1/files/signed/t1' },
+          { file_id: '7692', name: 'poster-2.png', mime_type: 'image/png', url: 'https://auth.imperal.io/v1/files/signed/t2' },
+          { file_id: '7693', name: 'poster-3.png', mime_type: 'image/png', url: 'https://auth.imperal.io/v1/files/signed/t3' },
+        ],
+      },
+    ]);
+    expect(finished.placeholders).toHaveLength(0);
+    expect(finished.readyImages.map((img) => img.fileId)).toEqual(['7691', '7692', '7693']);
+    expect(finished.readyImages.every((img) => img.url === undefined)).toBe(true);
   });
 
   it('has complete EN and RU localization keys for inline chat images', () => {
@@ -218,6 +263,8 @@ describe('chatImages - inline generated & attached chat images (#103)', () => {
       'chatImages.actions_aria',
       'chatImages.edit_or_regenerate',
       'chatImages.loading',
+      'chatImages.rendering',
+      'chatImages.rendering_count',
       'chatImages.save',
       'chatImages.view_full',
     ];

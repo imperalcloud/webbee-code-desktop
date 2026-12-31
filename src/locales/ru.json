@@ -2071,6 +2071,8 @@
   "chatImages.actions_aria": "Действия с изображением",
   "chatImages.edit_or_regenerate": "Переделать",
   "chatImages.loading": "Загрузка изображения...",
+  "chatImages.rendering": "Создаю изображение...",
+  "chatImages.rendering_count": "Создаю изображение {index} из {total}...",
   "chatImages.save": "Сохранить",
   "chatImages.view_full": "Открыть",
   "fileViewer.ask_webbee_edit": "Попросить Webbee изменить",

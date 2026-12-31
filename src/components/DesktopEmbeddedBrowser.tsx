@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { Button, IconButton } from '@imperal/ui-kit/controls';
-import { openExternalUrl } from '../lib/bridge';
+import { invokeCommand, isTauriEnvironment, openExternalUrl } from '../lib/bridge';
 import {
   clampBrowserSidebarWidth,
   closeDesktopBrowser,
@@ -35,6 +35,7 @@ import {
   setDesktopBrowserWidth,
   subscribeDesktopBrowser,
   takeOverDesktopBrowserControl,
+  toggleDesktopBrowser,
   type DesktopBrowserState,
   type DesktopBrowserViewport,
 } from '../lib/desktopBrowser';
@@ -68,6 +69,9 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
   const [addressDraft, setAddressDraft] = useState<string>(() => browserState.url);
   const [urlError, setUrlError] = useState<string | null>(null);
   const [frameLoading, setFrameLoading] = useState<boolean>(false);
+  const [nativeError, setNativeError] = useState<string | null>(null);
+  const nativeStageRef = useRef<HTMLDivElement | null>(null);
+  const useNativeWebview = isTauriEnvironment();
 
   useEffect(() => {
     ensureDesktopBrowserEventBridge();
@@ -80,12 +84,120 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
   }, []);
 
   useEffect(() => {
+    if (useNativeWebview) {
+      setFrameLoading(Boolean(browserState.url && browserState.nativeLoading));
+      return;
+    }
     if (browserState.url) {
       setFrameLoading(true);
     } else {
       setFrameLoading(false);
     }
-  }, [browserState.url, browserState.reloadNonce]);
+  }, [useNativeWebview, browserState.url, browserState.reloadNonce, browserState.nativeLoading]);
+
+  const computeStageBounds = useCallback(() => {
+    const el = nativeStageRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return null;
+    return {
+      x: Math.round(rect.left),
+      y: Math.round(rect.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+    };
+  }, []);
+
+  const hasBlockingOverlay = useCallback(() => {
+    if (typeof document === 'undefined') return false;
+    return Boolean(
+      document.querySelector('[role="dialog"][aria-modal="true"], .imp-modal-layer, .imp-portal-popover')
+    );
+  }, []);
+
+  // Mount & navigate the real native child WebView in Tauri Desktop (bypasses X-Frame-Options/CSP and keeps target=_blank inside).
+  useEffect(() => {
+    if (!useNativeWebview) return;
+    if (!browserState.open || !browserState.url) {
+      void invokeCommand('desktop_browser_hide').catch(() => {});
+      return;
+    }
+    const bounds = computeStageBounds();
+    if (!bounds) return;
+    let cancelled = false;
+    setNativeError(null);
+    void invokeCommand<{ ok?: boolean; error?: string }>('desktop_browser_open', {
+      url: browserState.url,
+      bounds,
+    })
+      .then(() => {
+        if (!cancelled && (resizing || hasBlockingOverlay())) {
+          void invokeCommand('desktop_browser_hide').catch(() => {});
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setNativeError(err instanceof Error ? err.message : String(err));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [useNativeWebview, browserState.open, browserState.url, computeStageBounds, hasBlockingOverlay, resizing]);
+
+  // Keep native child WebView bounds aligned with the right browser stage and auto-hide whenever a modal/popover opens above it.
+  useEffect(() => {
+    if (!useNativeWebview || !browserState.open || !browserState.url) return;
+    const syncBounds = () => {
+      const overlayOpen = resizing || hasBlockingOverlay();
+      const bounds = computeStageBounds();
+      if (!bounds) {
+        void invokeCommand('desktop_browser_hide').catch(() => {});
+        return;
+      }
+      void invokeCommand('desktop_browser_set_bounds', {
+        bounds,
+        visible: !overlayOpen,
+      }).catch(() => {});
+    };
+
+    const raf = window.requestAnimationFrame(syncBounds);
+    const el = nativeStageRef.current;
+    const ro = typeof ResizeObserver !== 'undefined' && el ? new ResizeObserver(syncBounds) : null;
+    if (ro && el) ro.observe(el);
+
+    const mo =
+      typeof MutationObserver !== 'undefined' && document.body
+        ? new MutationObserver(syncBounds)
+        : null;
+    if (mo && document.body) {
+      mo.observe(document.body, { childList: true, subtree: false });
+    }
+    window.addEventListener('resize', syncBounds);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      ro?.disconnect();
+      mo?.disconnect();
+      window.removeEventListener('resize', syncBounds);
+    };
+  }, [
+    useNativeWebview,
+    browserState.open,
+    browserState.url,
+    browserState.viewport,
+    browserState.width,
+    resizing,
+    computeStageBounds,
+    hasBlockingOverlay,
+  ]);
+
+  // Strictly lazy teardown: closing or unmounting destroys the native child WebView immediately.
+  useEffect(() => {
+    if (!useNativeWebview) return;
+    return () => {
+      void invokeCommand('desktop_browser_close').catch(() => {});
+    };
+  }, [useNativeWebview]);
 
   const canGoBack = browserState.historyIndex > 0;
   const canGoForward =
@@ -305,6 +417,19 @@ export const DesktopEmbeddedBrowser: React.FC<DesktopEmbeddedBrowserProps> = ({
               ))}
             </div>
           </div>
+        ) : useNativeWebview ? (
+          <div
+            ref={nativeStageRef}
+            className="ws-4173-browser-frame-wrap"
+            data-testid="desktop-browser-native-stage"
+            style={viewportWidth ? { width: `${viewportWidth}px` } : undefined}
+          >
+            {nativeError && (
+              <div className="ws-4173-browser-error" role="alert" data-testid="desktop-browser-native-error">
+                {nativeError}
+              </div>
+            )}
+          </div>
         ) : (
           <div
             className="ws-4173-browser-frame-wrap"
@@ -452,5 +577,43 @@ export const DesktopBrowserSidebar: React.FC<DesktopBrowserSidebarProps> = ({
         resizing={resizing}
       />
     </aside>
+  );
+};
+
+/**
+ * Canonical Chat Window topbar button for toggling the lightweight Embedded Browser sidebar (#17).
+ * Shows active state when the browser sidebar is open and a live pulse dot while Webbee drives it.
+ */
+export const ChatTopbarBrowserButton: React.FC<{ className?: string }> = ({ className = '' }) => {
+  const [snap, setSnap] = useState<{ open: boolean; agentActive: boolean }>(() => {
+    const s = getDesktopBrowserState();
+    return { open: s.open, agentActive: s.agentControl.active };
+  });
+
+  useEffect(() => {
+    return subscribeDesktopBrowser(() => {
+      const s = getDesktopBrowserState();
+      setSnap((prev) =>
+        prev.open === s.open && prev.agentActive === s.agentControl.active
+          ? prev
+          : { open: s.open, agentActive: s.agentControl.active }
+      );
+    });
+  }, []);
+
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      data-testid="chat-topbar-browser-btn"
+      aria-pressed={snap.open}
+      className={`${snap.open ? 'state-selected' : ''} ${className}`.trim()}
+      onClick={() => toggleDesktopBrowser()}
+      title={tx('desktopBrowser.title')}
+      leading={<Globe className="h-3.5 w-3.5 shrink-0" />}
+    >
+      <span className="hidden sm:inline">{tx('desktopBrowser.title')}</span>
+      {snap.agentActive && <span className="status-dot status-dot-wait shrink-0" aria-hidden="true" />}
+    </Button>
   );
 };

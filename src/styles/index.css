@@ -1023,7 +1023,19 @@
   box-shadow: 0 14px 36px -8px rgb(0 0 0 / 0.36), 0 2px 10px -2px rgb(0 0 0 / 0.16);
 }
 .imp-modal-layer {
-  z-index: 70;
+  z-index: 1200;
+  isolation: isolate;
+  background-color: var(--imp-color-scrim, rgb(0 0 0 / 0.56));
+}
+.imp-modal-scrim {
+  z-index: -1;
+  pointer-events: none;
+  background-color: var(--imp-color-scrim, rgb(0 0 0 / 0.56));
+}
+.imp-modal-card {
+  position: relative;
+  z-index: 10;
+  background-color: var(--imp-color-surface-overlay, var(--imp-color-surface-1));
 }
 .imp-modal-scroll-card {
   max-height: 85vh;

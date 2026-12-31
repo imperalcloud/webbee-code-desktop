@@ -98,6 +98,7 @@ export interface HomeActiveAgentCardModel {
   shareRight?: string;
   task?: string;
   currentThought?: string;
+  liveCommentary?: string;
   currentTool?: string;
   currentToolSummary?: string;
   lastGit?: string;
@@ -270,11 +271,14 @@ export function buildHomeActiveAgentCards(
 
     const latestReasoning = [...sess.timeline]
       .reverse()
-      .find((i) => i.kind === 'thinking' && !isPlanOrChecklistLine(i.text));
+      .find((i) => i.kind === 'thinking' && (i.text || '').trim() && !isPlanOrChecklistLine(i.text));
+    const latestCommentary = [...sess.timeline]
+      .reverse()
+      .find((i) => (i.kind === 'guide' || i.kind === 'status') && (i.text || '').trim() && !isPlanOrChecklistLine(i.text));
     const latestTool = [...sess.timeline].reverse().find((i) => i.kind === 'tool');
     const latestAnswer = [...sess.timeline]
       .reverse()
-      .find((i) => i.kind === 'assistant' || i.kind === 'status');
+      .find((i) => i.kind === 'assistant');
     const latestUser = [...sess.timeline].reverse().find((i) => i.kind === 'user');
     const localMatchKeys = [
       cid,
@@ -336,6 +340,12 @@ export function buildHomeActiveAgentCards(
       isShared: false,
       task: normalizeText(latestUser?.text, 160),
       currentThought: normalizeText(latestReasoning?.text, 220),
+      liveCommentary: normalizeText(
+        latestCommentary?.text && latestCommentary.text !== latestReasoning?.text
+          ? latestCommentary.text
+          : undefined,
+        220
+      ),
       currentTool: normalizeText(latestTool?.text, 80),
       currentToolSummary: normalizeText(latestTool?.details, 180),
       lastGit: extractLocalGitSignal(sess),
@@ -493,13 +503,33 @@ export function buildHomeActiveAgentCards(
 
     const extractedThought = extractLiveAgentThought(agent);
     const currentThought = normalizeText(extractedThought, 260);
+    const laRec = (la && typeof la === 'object' ? (la as unknown as Record<string, unknown>) : null);
+    const rawCommentaryCandidate =
+      (typeof laRec?.guide === 'string' && laRec.guide.trim()) ||
+      (typeof laRec?.commentary === 'string' && laRec.commentary.trim()) ||
+      (typeof laRec?.live_commentary === 'string' && laRec.live_commentary.trim()) ||
+      (typeof laRec?.status_text === 'string' && laRec.status_text.trim()) ||
+      (typeof laRec?.current_step === 'string' && laRec.current_step.trim()) ||
+      '';
+    const liveCommentaryNorm =
+      rawCommentaryCandidate && !isPlanOrChecklistLine(rawCommentaryCandidate)
+        ? normalizeText(rawCommentaryCandidate, 240)
+        : undefined;
+    const liveCommentary =
+      liveCommentaryNorm &&
+      liveCommentaryNorm !== currentThought &&
+      (!questionText || !questionText.includes(liveCommentaryNorm))
+        ? liveCommentaryNorm
+        : undefined;
     const currentTool = normalizeText(la?.current_tool, 80);
     const currentToolSummary = normalizeText(la?.current_tool_summary, 180);
     const lastGit = normalizeText(la?.last_git, 160);
     const rawLastReply = normalizeText(la?.last_reply || agent.summary, 220);
     const lastReply =
       rawLastReply &&
+      !isPlanOrChecklistLine(rawLastReply) &&
       rawLastReply !== currentThought &&
+      rawLastReply !== liveCommentary &&
       (!questionText || !questionText.includes(rawLastReply))
         ? rawLastReply
         : undefined;
@@ -555,6 +585,7 @@ export function buildHomeActiveAgentCards(
       shareRight,
       task: normalizeText(agent.task || agent.tandem?.goal, 180),
       currentThought,
+      liveCommentary,
       currentTool,
       currentToolSummary,
       lastGit,
@@ -930,6 +961,13 @@ const HomeActiveAgentCard: React.FC<{
           </div>
         )}
 
+        {card.liveCommentary && (
+          <div className="ws-home-agent-row" data-testid="home-agent-commentary">
+            <Activity className="h-3.5 w-3.5 shrink-0 text-primary mt-0.5" />
+            <span className="text-xs text-body break-words">{card.liveCommentary}</span>
+          </div>
+        )}
+
         {card.currentTool && (
           <div className="ws-home-agent-row" data-testid="home-agent-tool">
             <Wrench className="h-3.5 w-3.5 shrink-0 text-muted mt-0.5" />
@@ -968,13 +1006,6 @@ const HomeActiveAgentCard: React.FC<{
               </span>
               <span className="text-xs text-muted break-words">{card.lastReply}</span>
             </div>
-          </div>
-        )}
-
-        {!card.currentThought && !card.currentTool && !card.lastGit && !card.lastReply && card.task && (
-          <div className="ws-home-agent-row">
-            <Activity className="h-3.5 w-3.5 shrink-0 text-muted mt-0.5" />
-            <span className="text-xs text-muted break-words">{card.task}</span>
           </div>
         )}
       </div>

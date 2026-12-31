@@ -48,7 +48,8 @@ import { AppIcon } from '@imperal/ui-kit/shell';
 import { togglePinned } from './lib/pinnedApps';
 import { TierChangeNotice } from './components/TierChangeNotice';
 import { listServerConnections, queueServerTrayAction } from './lib/serverConnections';
-import { startJobReporter } from './lib/localJobs';
+import { prewarmLocalWork, startJobReporter } from './lib/localJobs';
+import { prewarmAgentsRoom, resetAgentsRoomCache } from './features/agents/AgentsRoomView';
 import { loadAccountVoice } from './lib/voicePrefs';
 import { normalizeVoiceSpeed, saveVoiceSpeed } from './features/mobile/mobileVoice';
 import { QuitGuard } from './components/QuitGuard';
@@ -740,6 +741,7 @@ export function App() {
     let off: (() => void) | undefined;
     void listenEvent<{ reason?: string }>('session-auth-terminal', () => {
       void realtimeSync.handleLogoutOrSwitchUser().catch(() => {});
+      resetAgentsRoomCache();
       clearOutbox();
       setOutboxOwner(null);
       clearLocalMutations();
@@ -1041,6 +1043,51 @@ export function App() {
     return startJobReporter();
   }, [user]);
 
+  // Staged background prewarming after first interactive paint so opening Agent/Tasks tabs never freezes or flashes empty
+  useEffect(() => {
+    const account = user?.user_id || user?.imperal_id;
+    if (!account || isPreviewAuthenticated) return;
+    let cancelled = false;
+    const scheduleIdle = (cb: () => void, delayMs: number): (() => void) => {
+      const ric = (window as unknown as {
+        requestIdleCallback?: (fn: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      }).requestIdleCallback;
+      const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+      let idleId: number | null = null;
+      const timerId = window.setTimeout(() => {
+        if (cancelled) return;
+        if (typeof ric === 'function') {
+          idleId = ric(() => {
+            if (!cancelled) cb();
+          }, { timeout: 1500 });
+        } else {
+          cb();
+        }
+      }, delayMs);
+      return () => {
+        window.clearTimeout(timerId);
+        if (idleId !== null && typeof cic === 'function') cic(idleId);
+      };
+    };
+
+    const cancelStage1 = scheduleIdle(() => {
+      prewarmLocalWork();
+    }, 600);
+    const cancelStage2 =
+      enabledModules.agents !== false
+        ? scheduleIdle(() => {
+            void prewarmAgentsRoom();
+          }, 1400)
+        : () => {};
+
+    return () => {
+      cancelled = true;
+      cancelStage1();
+      cancelStage2();
+    };
+  }, [user?.user_id, user?.imperal_id, isPreviewAuthenticated, enabledModules.agents]);
+
   // the account is kept for the next sign-in on this computer: its code request then reaches the person's open
   // devices by itself (owner 12-18)
   useEffect(() => {
@@ -1234,6 +1281,7 @@ export function App() {
   const handleLogout = useCallback(async () => {
     // Zero-Trust purge: stop realtime streams, clear outbox, and wipe per-user SQLite DB on disk
     await realtimeSync.handleLogoutOrSwitchUser().catch(() => {});
+    resetAgentsRoomCache();
     clearOutbox();
     setOutboxOwner(null);
     clearLocalMutations();

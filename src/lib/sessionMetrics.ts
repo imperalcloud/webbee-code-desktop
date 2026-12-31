@@ -465,15 +465,23 @@ function applyUsageFallbackToTotals(
     steps = Math.max(steps, fbSteps);
   }
   const startedAtMs = parseEpochMs(fallback.startedAt);
-  const clockMs =
+  const rawClockMs =
     typeof fallback.nowMs === 'number' && Number.isFinite(fallback.nowMs)
       ? fallback.nowMs
-      : defaultNowMs ?? Date.now();
-  const elapsedFromStartedMs =
-    startedAtMs !== undefined && clockMs > startedAtMs ? Math.max(0, clockMs - startedAtMs) : 0;
+      : typeof defaultNowMs === 'number' && Number.isFinite(defaultNowMs)
+        ? defaultNowMs
+        : Math.floor(Date.now() / 1000) * 1000;
   const fbWorkedMs =
     typeof fallback.workedMs === 'number' && Number.isFinite(fallback.workedMs)
       ? Math.max(0, fallback.workedMs)
+      : 0;
+  // Only derive elapsed time from startedAt when a live clock was explicitly supplied or no recorded workedMs exists.
+  // Quantizing the fallback clock to whole seconds prevents sub-second Date.now() churn across renders.
+  const elapsedFromStartedMs =
+    startedAtMs !== undefined &&
+    rawClockMs > startedAtMs &&
+    (fbWorkedMs === 0 || fallback.nowMs !== undefined || defaultNowMs !== undefined)
+      ? Math.max(0, rawClockMs - startedAtMs)
       : 0;
   workedMs = Math.max(workedMs, fbWorkedMs, elapsedFromStartedMs);
 
@@ -756,7 +764,7 @@ function sameUsageFallback(
     (a.cache ?? 0) === (b.cache ?? 0) &&
     (a.tokensOut ?? 0) === (b.tokensOut ?? 0) &&
     (a.steps ?? 0) === (b.steps ?? 0) &&
-    (a.workedMs ?? 0) === (b.workedMs ?? 0)
+    Math.floor((a.workedMs ?? 0) / 1000) === Math.floor((b.workedMs ?? 0) / 1000)
   );
 }
 

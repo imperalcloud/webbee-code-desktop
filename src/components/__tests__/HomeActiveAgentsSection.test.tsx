@@ -39,6 +39,7 @@ describe('HomeActiveAgentsSection model builder (Home Screen under billing spend
     localSession.timeline = [
       { id: 't0', kind: 'user', text: 'Verify local-first SQLite sync', timestamp: 500 },
       { id: 't1', kind: 'thinking', text: 'Checking SQLite delta sync contract', timestamp: 1000 },
+      { id: 't1b', kind: 'guide', text: 'Comparing WAL checkpoints before running tests', timestamp: 1500 },
       {
         id: 't2',
         kind: 'tool',
@@ -74,6 +75,7 @@ describe('HomeActiveAgentsSection model builder (Home Screen under billing spend
     expect(card.deviceLabel).toBe('Val MacBook Pro');
     expect(card.projectName).toBe('webbee-code-desktop');
     expect(card.currentThought).toBe('Checking SQLite delta sync contract');
+    expect(card.liveCommentary).toBe('Comparing WAL checkpoints before running tests');
     expect(card.currentTool).toBe('bash');
     expect(card.currentToolSummary).toBe('git status --short');
     expect(card.lastGit).toBe('git status --short');

@@ -2071,6 +2071,8 @@
   "chatImages.actions_aria": "Image actions",
   "chatImages.edit_or_regenerate": "Edit / regenerate",
   "chatImages.loading": "Loading image...",
+  "chatImages.rendering": "Generating image...",
+  "chatImages.rendering_count": "Generating image {index} of {total}...",
   "chatImages.save": "Save",
   "chatImages.view_full": "View full",
   "fileViewer.ask_webbee_edit": "Ask Webbee to edit",

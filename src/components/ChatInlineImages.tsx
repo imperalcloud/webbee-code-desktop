@@ -6,19 +6,20 @@ import type { DesktopFileItem } from '../lib/chatFilesPanel';
 import {
   chatInlineImageToDesktopFile,
   resolveChatImageSrc,
+  type ChatImagePlaceholderItem,
   type ChatInlineImageItem,
 } from '../lib/chatImages';
 import { tx } from '../lib/i18n';
 
 export interface ChatInlineImagesProps {
   images: readonly ChatInlineImageItem[];
-  onOpenViewer: (file: DesktopFileItem) => void;
+  onOpenViewer?: (file: DesktopFileItem) => void;
   onEditOrRegenerate?: (image: ChatInlineImageItem) => void;
 }
 
 interface SingleChatImageCardProps {
   image: ChatInlineImageItem;
-  onOpenViewer: (file: DesktopFileItem) => void;
+  onOpenViewer?: (file: DesktopFileItem) => void;
   onEditOrRegenerate?: (image: ChatInlineImageItem) => void;
 }
 
@@ -90,7 +91,7 @@ const SingleChatImageCard: React.FC<SingleChatImageCardProps> = ({
   }, [fallbackTried, imageFileId, imageMime]);
 
   const handleOpenFull = useCallback(() => {
-    onOpenViewer(chatInlineImageToDesktopFile(image, src));
+    onOpenViewer?.(chatInlineImageToDesktopFile(image, src));
   }, [image, onOpenViewer, src]);
 
   const handleSave = useCallback(
@@ -205,6 +206,55 @@ const SingleChatImageCard: React.FC<SingleChatImageCardProps> = ({
         )}
       </div>
     </figure>
+  );
+};
+
+/**
+ * Codex-style live render placeholder grid shown while `generate_image` is executing.
+ * Supports multi-image requests (e.g. 3 cards simultaneously) and uses zero GPU blur/backdrop-filter.
+ */
+export interface ChatImagePlaceholdersProps {
+  placeholders: readonly ChatImagePlaceholderItem[];
+}
+
+export const ChatImagePlaceholders: React.FC<ChatImagePlaceholdersProps> = ({ placeholders }) => {
+  if (!placeholders || placeholders.length === 0) return null;
+  const gridClass =
+    placeholders.length === 1
+      ? 'ws-4173-chat-img-grid ws-4173-chat-img-grid--single'
+      : 'ws-4173-chat-img-grid ws-4173-chat-img-grid--multi';
+
+  return (
+    <div className={gridClass} data-testid="chat-image-placeholders" aria-busy="true">
+      {placeholders.map((ph) => {
+        const label =
+          ph.total > 1
+            ? tx('chatImages.rendering_count', { index: ph.index, total: ph.total })
+            : tx('chatImages.rendering');
+        return (
+          <figure
+            key={ph.id}
+            className="ws-4173-chat-img-card ws-4173-chat-img-card--placeholder"
+            data-testid="chat-image-placeholder-card"
+          >
+            <div className="ws-4173-chat-img-skeleton">
+              <span className="ws-4173-chat-img-skeleton-badge">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <span>{label}</span>
+              </span>
+              {ph.prompt && (
+                <p className="ws-4173-chat-img-skeleton-prompt" title={ph.prompt}>
+                  {ph.prompt}
+                </p>
+              )}
+              <div className="ws-4173-chat-img-skeleton-bar" aria-hidden="true">
+                <span className="ws-4173-chat-img-skeleton-bar-fill" />
+              </div>
+            </div>
+          </figure>
+        );
+      })}
+    </div>
   );
 };
 

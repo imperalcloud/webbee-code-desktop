@@ -103,13 +103,139 @@ interface AgentsRoomViewProps {
   onDeployLocal?: () => void;
 }
 
+const EMPTY_FIRST: string[] = [];
+
+interface AgentsRoomCacheSnapshot {
+  room: AgentsRoomResponse | null;
+  boardsVersion: number;
+  boards: AgentBoard[];
+  customNames: Record<string, string>;
+  orchestraRooms: OrchestraRoom[];
+  orchestraVersion: number;
+  fetchedAt: number;
+}
+
+let cachedAgentsRoomSnapshot: AgentsRoomCacheSnapshot | null = null;
+let agentsRoomInFlight: Promise<AgentsRoomCacheSnapshot | null> | null = null;
+
+async function fetchAgentsRoomBundle(): Promise<{
+  room: AgentsRoomResponse | null;
+  roomError: string | null;
+  boardsVersion: number;
+  boards: AgentBoard[];
+  customNames: Record<string, string>;
+  boardsError: string | null;
+  orchestraRooms: OrchestraRoom[];
+  orchestraVersion: number;
+  orchestraError: string | null;
+}> {
+  const [roomRes, boardsRes, orchestraRes] = await Promise.allSettled([
+    invokeCommand<AgentsRoomResponse>('get_agents_room'),
+    invokeCommand<AgentsBoardsResponse>('get_agents_boards'),
+    fetchOrchestraRooms(),
+  ]);
+
+  let room: AgentsRoomResponse | null = null;
+  let roomError: string | null = null;
+  if (roomRes.status === 'fulfilled' && roomRes.value) {
+    room = roomRes.value;
+  } else {
+    const msg =
+      roomRes.status === 'rejected'
+        ? roomRes.reason instanceof Error
+          ? roomRes.reason.message
+          : String(roomRes.reason)
+        : tx('agentsRoomView.unknown_error');
+    roomError = tx('agentsRoomView.agents_snapshot_unavailable', { msg });
+  }
+
+  let boardsVersion = cachedAgentsRoomSnapshot?.boardsVersion ?? 0;
+  let boards = cachedAgentsRoomSnapshot?.boards ?? [];
+  let customNames = cachedAgentsRoomSnapshot?.customNames ?? {};
+  let boardsError: string | null = null;
+  if (boardsRes.status === 'fulfilled' && boardsRes.value) {
+    boardsVersion = boardsRes.value.version ?? 0;
+    boards = boardsRes.value.boards ?? [];
+    customNames = boardsRes.value.names ?? {};
+  } else {
+    const msg =
+      boardsRes.status === 'rejected'
+        ? boardsRes.reason instanceof Error
+          ? boardsRes.reason.message
+          : String(boardsRes.reason)
+        : tx('agentsRoomView.unknown_error');
+    boardsError = tx('agentsRoomView.agent_boards_unavailable', { msg });
+  }
+
+  let orchestraRooms = cachedAgentsRoomSnapshot?.orchestraRooms ?? [];
+  let orchestraVersion = cachedAgentsRoomSnapshot?.orchestraVersion ?? 0;
+  let orchestraError: string | null = null;
+  if (orchestraRes.status === 'fulfilled' && orchestraRes.value) {
+    orchestraRooms = orchestraRes.value.rooms || [];
+    orchestraVersion = orchestraRes.value.version ?? 0;
+  } else if (orchestraRes.status === 'rejected') {
+    orchestraError =
+      orchestraRes.reason instanceof Error
+        ? orchestraRes.reason.message
+        : String(orchestraRes.reason);
+  }
+
+  if (room || boardsRes.status === 'fulfilled' || orchestraRes.status === 'fulfilled') {
+    cachedAgentsRoomSnapshot = {
+      room: room ?? cachedAgentsRoomSnapshot?.room ?? null,
+      boardsVersion,
+      boards,
+      customNames,
+      orchestraRooms,
+      orchestraVersion,
+      fetchedAt: Date.now(),
+    };
+  }
+
+  return {
+    room,
+    roomError,
+    boardsVersion,
+    boards,
+    customNames,
+    boardsError,
+    orchestraRooms,
+    orchestraVersion,
+    orchestraError,
+  };
+}
+
+/** Staged background pre-warm so opening the Agents tab renders immediately with cached nodes/boards. */
+export function prewarmAgentsRoom(): Promise<AgentsRoomCacheSnapshot | null> {
+  if (isPreviewRuntime()) return Promise.resolve(null);
+  if (cachedAgentsRoomSnapshot && Date.now() - cachedAgentsRoomSnapshot.fetchedAt < 30_000) {
+    return Promise.resolve(cachedAgentsRoomSnapshot);
+  }
+  if (agentsRoomInFlight) return agentsRoomInFlight;
+  agentsRoomInFlight = fetchAgentsRoomBundle()
+    .then(() => cachedAgentsRoomSnapshot)
+    .catch(() => cachedAgentsRoomSnapshot)
+    .finally(() => {
+      agentsRoomInFlight = null;
+    });
+  return agentsRoomInFlight;
+}
+
+/** Zero-Trust cache reset on account switch or sign-out. */
+export function resetAgentsRoomCache(): void {
+  cachedAgentsRoomSnapshot = null;
+  agentsRoomInFlight = null;
+}
+
 export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal }) => {
   const { locale, t } = useI18n();
 
-  const [room, setRoom] = useState<AgentsRoomResponse | null>(null);
-  const [boardsVersion, setBoardsVersion] = useState<number>(0);
-  const [boards, setBoards] = useState<AgentBoard[]>([]);
-  const [customNames, setCustomNames] = useState<Record<string, string>>({});
+  const [room, setRoom] = useState<AgentsRoomResponse | null>(() => cachedAgentsRoomSnapshot?.room ?? null);
+  const [boardsVersion, setBoardsVersion] = useState<number>(() => cachedAgentsRoomSnapshot?.boardsVersion ?? 0);
+  const [boards, setBoards] = useState<AgentBoard[]>(() => cachedAgentsRoomSnapshot?.boards ?? []);
+  const [customNames, setCustomNames] = useState<Record<string, string>>(
+    () => cachedAgentsRoomSnapshot?.customNames ?? {}
+  );
 
   const [selectedBoardId, setSelectedBoardId] = useState<string>('all');
   const [stateFilter, setStateFilter] = useState<'all' | CanonicalState>('all');
@@ -119,7 +245,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
   const [boardsOpen, toggleBoards] = useSectionOpen('agents.boards');
   const [linksOpen, toggleLinks] = useSectionOpen('agents.links');
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!cachedAgentsRoomSnapshot?.room);
   const [savingBoards, setSavingBoards] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [boardsError, setBoardsError] = useState<string | null>(null);
@@ -137,8 +263,12 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
 
   // Orchestra Rooms (Tandem Rooms) live state — belongs in Agents section
   const orchestraStringsObj = orchestraStrings(currentLocale());
-  const [orchestraRooms, setOrchestraRooms] = useState<OrchestraRoom[]>([]);
-  const [orchestraVersion, setOrchestraVersion] = useState<number>(0);
+  const [orchestraRooms, setOrchestraRooms] = useState<OrchestraRoom[]>(
+    () => cachedAgentsRoomSnapshot?.orchestraRooms ?? []
+  );
+  const [orchestraVersion, setOrchestraVersion] = useState<number>(
+    () => cachedAgentsRoomSnapshot?.orchestraVersion ?? 0
+  );
   const [orchestraError, setOrchestraError] = useState<string | null>(null);
   const [selectedOrchestraRoomId, setSelectedOrchestraRoomId] = useState<string | null>(null);
   // a card in Sessions & Agents (tray / header) or elsewhere opens this page with its agent or room chosen
@@ -195,7 +325,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
     }
   }, []);
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (opts?: { forceSpinner?: boolean }) => {
     if (isPreviewRuntime()) {
       setRoom({
         ok: true,
@@ -219,57 +349,36 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
       setLoading(false);
       return;
     }
-    setLoading(true);
+    const hasWarmCache = Boolean(cachedAgentsRoomSnapshot?.room);
+    if (!hasWarmCache || opts?.forceSpinner) {
+      setLoading(true);
+    }
     setRoomError(null);
     setBoardsError(null);
     setOrchestraError(null);
 
-    const [roomRes, boardsRes, orchestraRes] = await Promise.allSettled([
-      invokeCommand<AgentsRoomResponse>('get_agents_room'),
-      invokeCommand<AgentsBoardsResponse>('get_agents_boards'),
-      fetchOrchestraRooms(),
-    ]);
+    const bundle = await fetchAgentsRoomBundle();
 
-    if (roomRes.status === 'fulfilled' && roomRes.value) {
-      setRoom(roomRes.value);
-    } else {
+    if (bundle.room) {
+      setRoom(bundle.room);
+    } else if (!hasWarmCache) {
       setRoom(null);
-      const msg =
-        roomRes.status === 'rejected'
-          ? roomRes.reason instanceof Error
-            ? roomRes.reason.message
-            : String(roomRes.reason)
-          : tx('agentsRoomView.unknown_error');
-      setRoomError(
-        tx('agentsRoomView.agents_snapshot_unavailable', { msg })
-      );
+    }
+    if (bundle.roomError) {
+      setRoomError(bundle.roomError);
     }
 
-    if (boardsRes.status === 'fulfilled' && boardsRes.value) {
-      setBoardsVersion(boardsRes.value.version ?? 0);
-      setBoards(boardsRes.value.boards ?? []);
-      setCustomNames(boardsRes.value.names ?? {});
-    } else {
-      const msg =
-        boardsRes.status === 'rejected'
-          ? boardsRes.reason instanceof Error
-            ? boardsRes.reason.message
-            : String(boardsRes.reason)
-          : tx('agentsRoomView.unknown_error');
-      setBoardsError(
-        tx('agentsRoomView.agent_boards_unavailable', { msg })
-      );
+    setBoardsVersion(bundle.boardsVersion);
+    setBoards(bundle.boards);
+    setCustomNames(bundle.customNames);
+    if (bundle.boardsError) {
+      setBoardsError(bundle.boardsError);
     }
 
-    if (orchestraRes.status === 'fulfilled' && orchestraRes.value) {
-      setOrchestraRooms(orchestraRes.value.rooms || []);
-      setOrchestraVersion(orchestraRes.value.version ?? 0);
-    } else if (orchestraRes.status === 'rejected') {
-      setOrchestraError(
-        orchestraRes.reason instanceof Error
-          ? orchestraRes.reason.message
-          : String(orchestraRes.reason)
-      );
+    setOrchestraRooms(bundle.orchestraRooms);
+    setOrchestraVersion(bundle.orchestraVersion);
+    if (bundle.orchestraError) {
+      setOrchestraError(bundle.orchestraError);
     }
 
     setLoading(false);
@@ -810,7 +919,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
               label={t('chat.refresh')}
               title={tx('agentsRoomView.refresh_agents')}
               icon={<RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />}
-              onClick={loadAll}
+              onClick={() => void loadAll({ forceSpinner: true })}
               disabled={loading}
             />
             <IconButton label="Close" icon={<X className="h-3.5 w-3.5" />}
@@ -1173,7 +1282,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                   />
                 </div>
                 <Button
-                  onClick={loadAll}
+                  onClick={() => void loadAll({ forceSpinner: true })}
                   className="text-sm shrink-0"
                 >
                   {tx('agentsRoomView.retry')}
@@ -1225,7 +1334,7 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
                       age_s: room.age_s,
                       fresh: room.fresh,
                       counts: computedCounts,
-                      first: [],
+                      first: EMPTY_FIRST,
                       nodes: canvasNodes,
                       links: canvasLinks,
                       board: canvasBoard,

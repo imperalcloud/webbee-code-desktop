@@ -11,6 +11,10 @@ import {
   unassignProjectInLocalDb,
 } from '../../lib/scopedDeletion';
 import {
+  extractLiveAgentThought,
+  isPlanOrChecklistLine,
+} from '../verification/verificationApi';
+import {
   canReleaseOnThisDevice,
 } from '../../lib/deviceRelease';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
@@ -46,15 +50,19 @@ import {
 import { DesktopWorkspaceSidebar } from '../../components/DesktopWorkspaceSidebar';
 import { DesktopComposerIsland } from '../../components/DesktopComposerIsland';
 import {
-  DesktopChatOutline,
   type ChatOutlineSection,
   type ChatPinnedItem,
 } from '../../components/DesktopChatOutline';
 import { buildChatOutlineSections } from '../../lib/chatOutline';
 import {
-  ChatSelectionToolbar,
   type ChatSelectionPayload,
 } from '../../components/ChatSelectionToolbar';
+import {
+  ChatMessagePinButton,
+  UnifiedChatFeedRegion,
+  UnifiedChatStage,
+  scrollToChatMessage,
+} from '../../components/UnifiedChatStage';
 import type { PairableAgentOption } from '../../components/ComposerPairAgentControl';
 import { DesktopHomeScreen } from '../../components/DesktopHomeScreen';
 import {
@@ -127,7 +135,6 @@ import {
   Share2,
   Download,
   Eye,
-  Pin,
   Laptop,
   ChevronDown,
   Users,
@@ -176,10 +183,9 @@ import {
 } from '../../lib/chatFilesPanel';
 import {
   ensureDesktopBrowserEventBridge,
-  getDesktopBrowserState,
-  subscribeDesktopBrowser,
   syncAgentBrowserFromActivities,
 } from '../../lib/desktopBrowser';
+import { ChatTopbarBrowserButton } from '../../components/DesktopEmbeddedBrowser';
 import {
   buildImageRevisePrompt,
   extractChatInlineImages,
@@ -833,21 +839,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     if (wsLayout) wsLayout.setRightCollapsed(true);
     else setChatRightSidebarOpen(false);
   }, [wsLayout]);
-  const openRightSidebar = useCallback(() => {
-    if (wsLayout) wsLayout.setRightCollapsed(false);
-    else setChatRightSidebarOpen(true);
-  }, [wsLayout]);
-  const lastBrowserAutoOpenRevRef = useRef<number>(getDesktopBrowserState().autoOpenRevision);
   useEffect(() => {
     ensureDesktopBrowserEventBridge();
-    return subscribeDesktopBrowser(() => {
-      const rev = getDesktopBrowserState().autoOpenRevision;
-      if (rev > lastBrowserAutoOpenRevRef.current) {
-        lastBrowserAutoOpenRevRef.current = rev;
-        openRightSidebar();
-      }
-    });
-  }, [openRightSidebar]);
+  }, []);
   const [sidebarAutomations, setSidebarAutomations] = useState<AutomationItem[]>(() =>
     isPreviewRuntime()
       ? [
@@ -957,11 +951,12 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   const hydratedAgentSessionsRef = useRef(false);
   const backfilledHistoryIdsRef = useRef<Set<string>>(new Set());
 
-  // Persist local/remote coding agent sessions across desktop restarts
+  // Persist local/remote coding agent sessions across desktop restarts (debounced during live streaming)
   useEffect(() => {
     if (!enableLocalCoding || isPreviewRuntime()) return;
     savePersistedAgentSessions(agentSessions, {
       skipLocalDb: !hydratedAgentSessionsRef.current,
+      debounceMs: 350,
     });
   }, [enableLocalCoding, agentSessions]);
 
@@ -1624,10 +1619,13 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
             const byId = sameAnswerIndex(target.timeline, serverId);
             const ai = streamingAi >= 0 ? streamingAi : byId >= 0 ? byId : sameTextIndex(target.timeline, evt.text);
             // the final answer replaces this turn's streamed bubble instead of adding a second one
+            const rawFinalAttachments = Array.isArray((evt as Record<string, unknown>).attachments)
+              ? ((evt as Record<string, unknown>).attachments as unknown[])
+              : undefined;
             const answered = evt.text
               ? ai >= 0
-                ? target.timeline.map((m, i) => (i === ai ? { ...m, text: evt.text as string, streaming: false, ...(serverId ? { serverId } : {}) } : m))
-                : [...target.timeline, { id: makeId('final'), kind: 'assistant' as const, text: evt.text, timestamp: now, streaming: false, ...(serverId ? { serverId } : {}) }]
+                ? target.timeline.map((m, i) => (i === ai ? { ...m, text: evt.text as string, streaming: false, ...(serverId ? { serverId } : {}), ...(rawFinalAttachments?.length ? { attachments: rawFinalAttachments } : {}) } : m))
+                : [...target.timeline, { id: makeId('final'), kind: 'assistant' as const, text: evt.text, timestamp: now, streaming: false, ...(serverId ? { serverId } : {}), ...(rawFinalAttachments?.length ? { attachments: rawFinalAttachments } : {}) }]
               : target.timeline.map((m) => (m.streaming ? { ...m, streaming: false } : m));
             const notes = finalNotes(evt, showKernelNotesRef.current, {
               guide: t('machine.guide'),
@@ -1782,6 +1780,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               (typeof resObj?.diff === 'string' ? resObj.diff : undefined);
             const placeVal = resObj?.place && typeof resObj.place === 'object' ? (resObj.place as FilePlace) : undefined;
             const placesVal = Array.isArray(resObj?.places) ? (resObj.places as FilePlace[]) : undefined;
+            const attachmentsVal = Array.isArray((evt as Record<string, unknown>).attachments)
+              ? ((evt as Record<string, unknown>).attachments as unknown[])
+              : Array.isArray(resObj?.attachments)
+                ? (resObj.attachments as unknown[])
+                : undefined;
             const idx = evt.req_id
               ? target.timeline.findIndex((i) => i.id === evt.req_id)
               : -1;
@@ -1797,6 +1800,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                           diff: diffVal ?? item.diff,
                           place: placeVal ?? item.place,
                           places: placesVal ?? item.places,
+                          ...(attachmentsVal?.length ? { attachments: attachmentsVal } : {}),
                           durationMs: toolDurationMs(evt.duration_ms, item.timestamp, now),
                         }
                       : item
@@ -1814,6 +1818,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       diff: diffVal,
                       place: placeVal,
                       places: placesVal,
+                      ...(attachmentsVal?.length ? { attachments: attachmentsVal } : {}),
                       timestamp: now,
                     },
                   ];
@@ -5497,21 +5502,30 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   // the hive's residents (owner 12-14): Webbee, the agents on this computer, the agents the cloud sees - one list,
   // each with its state; a click opens it (a local agent here, a cloud one in the Agents room)
-  const residents = useMemo<Resident[]>(() => {
-    const out: Resident[] = [
+  type LiveResident = Resident & { thought?: string; commentary?: string };
+  const residents = useMemo<LiveResident[]>(() => {
+    const out: LiveResident[] = [
       { id: 'webbee', name: 'Webbee', kind: 'webbee', state: sending ? 'work' : 'idle', onOpen: () => setActiveAgentId(null) },
     ];
     const localCloudIds = new Set<string>();
     for (const a of enableLocalCoding ? agentSessions : []) {
       const cid = agentCloudId(a);
       if (cid) localCloudIds.add(cid);
-      const lastStatus = [...a.timeline].reverse().find((i) => i.kind === 'status')?.text;
+      const revTimeline = [...a.timeline].reverse();
+      const lastThought = revTimeline.find(
+        (i) => i.kind === 'thinking' && (i.text || '').trim() && !isPlanOrChecklistLine(i.text)
+      )?.text;
+      const lastCommentary = revTimeline.find(
+        (i) => (i.kind === 'guide' || i.kind === 'status') && (i.text || '').trim() && !isPlanOrChecklistLine(i.text)
+      )?.text;
       out.push({
         id: a.id,
         name: a.title,
         kind: 'agent',
         state: a.pendingConfirm ? 'wait' : a.running ? 'work' : 'idle',
-        line: a.pendingConfirm ? (tx('conversationsView.waits_for_a_yes', { tool: a.pendingConfirm.tool })) : a.running ? lastStatus : undefined,
+        thought: a.running ? lastThought : undefined,
+        commentary: a.running ? lastCommentary : undefined,
+        line: a.pendingConfirm ? (tx('conversationsView.waits_for_a_yes', { tool: a.pendingConfirm.tool })) : a.running ? (lastThought || lastCommentary) : undefined,
         onOpen: () => setActiveAgentId(a.id),
       });
     }
@@ -5521,8 +5535,25 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     for (const g of live?.agents ?? []) {
       if (localCloudIds.has(g.id)) continue;
       const st = g.state === 'work' || g.state === 'wait' || g.state === 'fail' ? g.state : 'idle';
+      const liveThought = extractLiveAgentThought(g);
+      const laRec = g.live_activity as Record<string, unknown> | undefined;
+      const rawCommentary =
+        (typeof laRec?.guide === 'string' && laRec.guide.trim()) ||
+        (typeof laRec?.commentary === 'string' && laRec.commentary.trim()) ||
+        (typeof laRec?.live_commentary === 'string' && laRec.live_commentary.trim()) ||
+        (typeof laRec?.status_text === 'string' && laRec.status_text.trim()) ||
+        '';
+      const liveCommentary = rawCommentary && !isPlanOrChecklistLine(rawCommentary) ? rawCommentary : undefined;
       if (isPersonalWebbeeChat(g)) {
-        if (st === 'work') out[0] = { ...out[0], state: 'work', line: g.task || out[0].line };
+        if (st === 'work') {
+          out[0] = {
+            ...out[0],
+            state: 'work',
+            thought: liveThought || out[0].thought,
+            commentary: liveCommentary || out[0].commentary,
+            line: liveThought || liveCommentary || out[0].line,
+          };
+        }
         continue;
       }
       if (st === 'idle') continue;
@@ -5536,7 +5567,9 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         sessionId: st === 'wait' ? g.id : undefined,
         kind: 'agent',
         state: st,
-        line: st === 'wait' ? g.need || g.task : g.task,
+        thought: liveThought,
+        commentary: liveCommentary,
+        line: st === 'wait' ? (g.question || g.need || liveThought || liveCommentary) : (liveThought || liveCommentary),
         // opens THIS agent directly in ConversationsView (never auto-redirect to Agent Room)
         onOpen: () => openLiveAgentById(g.id),
       });
@@ -7735,7 +7768,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
 
   // Port 4173 Chat Outline, Cloud-Synced Pinned Messages/Excerpts & Selection Toolbar (100% native OS scroll)
   const [feedScrollEl, setFeedScrollEl] = useState<HTMLDivElement | null>(null);
-  const [outlineExpanded, setOutlineExpanded] = useState(false);
   const [flashedMsgId, setFlashedMsgId] = useState<string | null>(null);
   const [pinsRevision, setPinsRevision] = useState<number>(() => getChatPinsRevision());
   useEffect(() => subscribeChatPins(() => setPinsRevision(getChatPinsRevision())), []);
@@ -7855,21 +7887,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
   }, [messages, pinnedExcerpts, pinnedMsgIds, selectedConv]);
   const handleJumpToMessage = useCallback(
     (msgId: string) => {
-      const container = feedScrollRef.current;
-      if (!container) return;
-      const target = container.querySelector<HTMLElement>(
-        `[data-chat-msg-id="${CSS.escape(msgId)}"]`
-      );
-      if (target) {
-        // Always leave clear breathing room below the 54px translucent topbar + breadcrumbs
-        const topClearance = 76;
-        const containerRect = container.getBoundingClientRect();
-        const targetRect = target.getBoundingClientRect();
-        const nextTop = Math.max(
-          0,
-          container.scrollTop + (targetRect.top - containerRect.top) - topClearance
-        );
-        container.scrollTo({ top: nextTop, behavior: 'auto' });
+      if (scrollToChatMessage(feedScrollRef.current, msgId, 76)) {
         setFlashedMsgId(msgId);
         window.setTimeout(() => {
           setFlashedMsgId((cur) => (cur === msgId ? null : cur));
@@ -9049,6 +9067,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                         </PortalPopover>
                       </>
                     )}
+                    <ChatTopbarBrowserButton />
                     {selectedConv && (() => {
                       const headerShare = computeShareSummaryForResource(
                         'conversation',
@@ -9280,6 +9299,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               </Button>
             )}
 
+            <ChatTopbarBrowserButton />
+
             {selectedConv && (() => {
               const headerShare = computeShareSummaryForResource(
                 'conversation',
@@ -9342,28 +9363,20 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
         ))}
 
         <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div className={`flex-1 min-w-0 min-h-0 flex flex-col ws-4173-chat-stage-wrap${outlineExpanded ? ' is-outline-open' : ''}`}>
+        <UnifiedChatStage>
 
-        <div className={`ws-4173-feed-region${wsLayout && messages.length > 0 ? ' has-outline' : ''}`}>
-        {wsLayout && messages.length > 0 && (
-          <>
-            <DesktopChatOutline
-              sections={chatOutlineSections}
-              pins={chatPinnedItems}
-              scrollEl={feedScrollEl}
-              onJumpToMessage={handleJumpToMessage}
-              onRemovePin={togglePinMessage}
-              onExpandedChange={setOutlineExpanded}
-            />
-            <ChatSelectionToolbar
-              containerEl={feedScrollEl}
-              onQuote={handleQuoteSelection}
-              onPinExcerpt={handlePinSelectionExcerpt}
-              onUnpinExcerpt={togglePinMessage}
-              pinnedExcerpts={pinnedExcerpts}
-            />
-          </>
-        )}
+        <UnifiedChatFeedRegion
+          showOutline={Boolean(wsLayout && messages.length > 0)}
+          sections={chatOutlineSections}
+          pins={chatPinnedItems}
+          scrollEl={feedScrollEl}
+          onJumpToMessage={handleJumpToMessage}
+          onRemovePin={togglePinMessage}
+          onQuoteSelection={handleQuoteSelection}
+          onPinExcerpt={handlePinSelectionExcerpt}
+          onUnpinExcerpt={togglePinMessage}
+          pinnedExcerpts={pinnedExcerpts}
+        >
 
         {error && (
           <div
@@ -9678,18 +9691,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                       speakLabel={t('chat.voice_speak')}
                       actionsExtra={
                         wsLayout && selectedConv ? (
-                          <button
-                            type="button"
-                            data-testid={`msg-pin-btn-${msgAnchorId}`}
-                            data-action="pin"
-                            className={`ws-4173-msg-pin-btn${isPinnedMsg ? ' is-pinned' : ''}`}
-                            aria-label={isPinnedMsg ? 'Unpin message' : 'Pin message'}
-                            aria-pressed={isPinnedMsg}
-                            title={isPinnedMsg ? 'Unpin message' : 'Pin message'}
-                            onClick={() => togglePinMessage(msgAnchorId)}
-                          >
-                            <Pin className="h-3.5 w-3.5" aria-hidden="true" />
-                          </button>
+                          <ChatMessagePinButton
+                            messageId={msgAnchorId}
+                            pinned={isPinnedMsg}
+                            onToggle={togglePinMessage}
+                          />
                         ) : undefined
                       }
                       // In 4173 desktop mode, message actions & meta footer appear strictly on message hover (both user & assistant)
@@ -9910,6 +9916,8 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     steps={liveActivities}
                     stepsOpen={openStepsMsgId === LIVE_STEPS_ID}
                     onToggleSteps={() => setOpenStepsMsgId((cur) => (cur === LIVE_STEPS_ID ? null : LIVE_STEPS_ID))}
+                    onOpenFileViewer={setActiveFileViewer}
+                    onEditOrRegenerateImage={handleEditOrRegenerateImage}
                   />
                 )}
                 {!sending && remoteLiveStreaming && (
@@ -9919,13 +9927,15 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
                     steps={remoteLiveActivities}
                     stepsOpen={openStepsMsgId === LIVE_STEPS_ID}
                     onToggleSteps={() => setOpenStepsMsgId((cur) => (cur === LIVE_STEPS_ID ? null : LIVE_STEPS_ID))}
+                    onOpenFileViewer={setActiveFileViewer}
+                    onEditOrRegenerateImage={handleEditOrRegenerateImage}
                   />
                 )}
               </div>
             );
           })() : null}
         </ChatFeed>
-        </div>
+        </UnifiedChatFeedRegion>
 
         {/* Remote / external agent: explicit observation & steering bar; otherwise Floating Composer Island (Desktop) or Unified Prompt Composer (mobile) */}
         {observedRemoteAgent ? (
@@ -10439,7 +10449,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
           }
         />
         )}
-        </div>
+        </UnifiedChatStage>
 
         <AgentRightSidebar
           open={effectiveRightOpen}

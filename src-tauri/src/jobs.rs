@@ -314,8 +314,15 @@ fn prune(base: &Path) {
 }
 
 /// Every job on this machine - this app's and the terminal's - with its state read now.
+/// Runs on a blocking worker thread so filesystem scans never stall the Tauri main/UI thread.
 #[tauri::command(rename_all = "snake_case")]
-pub fn jobs_scan() -> Vec<JobView> {
+pub async fn jobs_scan() -> Vec<JobView> {
+    tauri::async_runtime::spawn_blocking(jobs_scan_sync)
+        .await
+        .unwrap_or_default()
+}
+
+fn jobs_scan_sync() -> Vec<JobView> {
     static LAST_PRUNE: AtomicU64 = AtomicU64::new(0);
     let base = root();
     let now = now_secs() as u64;
@@ -370,48 +377,63 @@ fn job_path(name: &str) -> Result<PathBuf, String> {
 
 /// The kernel took the job's end: nothing more to tell it.
 #[tauri::command(rename_all = "snake_case")]
-pub fn jobs_mark_reported(name: String, state: String) -> Result<(), String> {
-    let p = job_path(&name)?;
-    fs::write(p.join(REPORTED), if state.trim().is_empty() { "ended" } else { state.trim() }).map_err(|e| e.to_string())
+pub async fn jobs_mark_reported(name: String, state: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = job_path(&name)?;
+        fs::write(p.join(REPORTED), if state.trim().is_empty() { "ended" } else { state.trim() })
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// sj.cancel_line: the mark first (the state then reads "cancelled", not "lost"), then the whole group.
 #[tauri::command(rename_all = "snake_case")]
-pub fn jobs_cancel(name: String) -> Result<String, String> {
-    let p = job_path(&name)?;
-    let pid = pid_of(&p);
-    let _ = fs::write(p.join("cancel"), "");
-    #[cfg(unix)]
-    if signal_group(pid, libc::SIGTERM) {
-        return Ok("cancel sent".into());
-    }
-    let _ = fs::remove_file(p.join("cancel"));
-    Err("no such job is running".into())
+pub async fn jobs_cancel(name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = job_path(&name)?;
+        let pid = pid_of(&p);
+        let _ = fs::write(p.join("cancel"), "");
+        #[cfg(unix)]
+        if signal_group(pid, libc::SIGTERM) {
+            return Ok("cancel sent".into());
+        }
+        let _ = fs::remove_file(p.join("cancel"));
+        Err("no such job is running".into())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Take an ended job off this computer's list (its folder and log go). A running job is refused: stop it first.
 #[tauri::command(rename_all = "snake_case")]
-pub fn jobs_forget(name: String) -> Result<(), String> {
-    let p = job_path(&name)?;
-    let (state, _) = state_of(&p);
-    if state == "running" {
-        return Err("the job is still running: stop it first".into());
-    }
-    if let Ok(target) = fs::read_link(&p) {
-        // only a folder of our own runs is removed through the link
-        if target.starts_with(root().join(RUNS)) {
-            let _ = fs::remove_dir_all(&target);
+pub async fn jobs_forget(name: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let p = job_path(&name)?;
+        let (state, _) = state_of(&p);
+        if state == "running" {
+            return Err("the job is still running: stop it first".into());
         }
-        fs::remove_file(&p).map_err(|e| e.to_string())
-    } else {
-        fs::remove_dir_all(&p).map_err(|e| e.to_string())
-    }
+        if let Ok(target) = fs::read_link(&p) {
+            // only a folder of our own runs is removed through the link
+            if target.starts_with(root().join(RUNS)) {
+                let _ = fs::remove_dir_all(&target);
+            }
+            fs::remove_file(&p).map_err(|e| e.to_string())
+        } else {
+            fs::remove_dir_all(&p).map_err(|e| e.to_string())
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The end of a job's output (16 kB, whole lines).
 #[tauri::command(rename_all = "snake_case")]
-pub fn jobs_log(name: String) -> Result<String, String> {
-    Ok(log_tail(&job_path(&name)?, 16_000))
+pub async fn jobs_log(name: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(log_tail(&job_path(&name)?, 16_000)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[derive(Serialize, Clone)]

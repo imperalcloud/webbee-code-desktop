@@ -25,6 +25,8 @@ pub mod byollm;
 #[cfg(desktop)]
 pub mod desktop;
 #[cfg(desktop)]
+pub mod desktop_browser;
+#[cfg(desktop)]
 pub mod gpu_profile;
 #[cfg(desktop)]
 pub mod macos_notifications;
@@ -77,6 +79,13 @@ pub fn run() {
             desktop::toggle_desktop_tools,
             desktop::open_offline_fallback,
             desktop::send_os_notification,
+            desktop_browser::desktop_browser_open,
+            desktop_browser::desktop_browser_set_bounds,
+            desktop_browser::desktop_browser_navigate,
+            desktop_browser::desktop_browser_nav_action,
+            desktop_browser::desktop_browser_hide,
+            desktop_browser::desktop_browser_close,
+            desktop_browser::desktop_browser_read_page,
             macos_notifications::take_pending_notification_click,
             macos_window::get_macos_window_chrome,
             keychain::get_session_summary,

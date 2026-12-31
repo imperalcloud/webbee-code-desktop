@@ -11,6 +11,7 @@
  */
 
 import { DEFAULT_PANEL_URL } from './imperalConfig';
+import { invokeCommand, isTauriEnvironment, listenEvent } from './bridge';
 
 export type DesktopBrowserViewport = 'fit' | 'mobile' | 'tablet' | 'desktop';
 
@@ -47,6 +48,8 @@ export interface DesktopBrowserState {
   reloadNonce: number;
   viewport: DesktopBrowserViewport;
   agentControl: AgentBrowserControlState;
+  /** True while the native child WebView is actively loading a page. */
+  nativeLoading: boolean;
   /** Incremented whenever an agent requests opening the browser sidebar. */
   autoOpenRevision: number;
 }
@@ -289,6 +292,7 @@ function createInitialState(): DesktopBrowserState {
       updatedAt: 0,
       userTookControl: false,
     },
+    nativeLoading: false,
     autoOpenRevision: 0,
   };
 }
@@ -336,6 +340,7 @@ export function resetDesktopBrowserForTests(): void {
       updatedAt: 0,
       userTookControl: false,
     },
+    nativeLoading: false,
     autoOpenRevision: 0,
   };
   emitChange();
@@ -357,10 +362,14 @@ export function openDesktopBrowser(rawUrl?: string): void {
 
 /** Closes the standalone browser sidebar and immediately tears down its iframe/WebView resources. */
 export function closeDesktopBrowser(): void {
+  if (isTauriEnvironment()) {
+    void invokeCommand('desktop_browser_close').catch(() => {});
+  }
   if (!state.open && !state.agentControl.active) return;
   state = {
     ...state,
     open: false,
+    nativeLoading: false,
     agentControl: {
       ...state.agentControl,
       active: false,
@@ -393,7 +402,10 @@ export function setDesktopBrowserWidth(width: number, opts?: { persist?: boolean
   emitChange();
 }
 
-export function navigateDesktopBrowser(rawUrl: string, options?: { fromAgent?: boolean }): boolean {
+export function navigateDesktopBrowser(
+  rawUrl: string,
+  options?: { fromAgent?: boolean; fromNative?: boolean }
+): boolean {
   const normalized = normalizeBrowserUrl(rawUrl);
   if (!normalized) return false;
 
@@ -413,8 +425,8 @@ export function navigateDesktopBrowser(rawUrl: string, options?: { fromAgent?: b
     url: normalized,
     history: nextHistory,
     historyIndex: nextIndex,
-    reloadNonce: isSameAsCurrent ? state.reloadNonce + 1 : state.reloadNonce,
-    agentControl: options?.fromAgent
+    reloadNonce: isSameAsCurrent && !options?.fromNative ? state.reloadNonce + 1 : state.reloadNonce,
+    agentControl: options?.fromAgent || options?.fromNative
       ? state.agentControl
       : {
           ...state.agentControl,
@@ -423,10 +435,16 @@ export function navigateDesktopBrowser(rawUrl: string, options?: { fromAgent?: b
         },
   };
   emitChange();
+  if (!options?.fromNative && isTauriEnvironment() && state.open) {
+    void invokeCommand('desktop_browser_navigate', { url: normalized }).catch(() => {});
+  }
   return true;
 }
 
 export function goBackDesktopBrowser(): boolean {
+  if (isTauriEnvironment() && state.open && state.url) {
+    void invokeCommand('desktop_browser_nav_action', { action: 'back' }).catch(() => {});
+  }
   if (state.historyIndex <= 0) return false;
   const nextIndex = state.historyIndex - 1;
   const nextUrl = state.history[nextIndex] || '';
@@ -441,6 +459,9 @@ export function goBackDesktopBrowser(): boolean {
 }
 
 export function goForwardDesktopBrowser(): boolean {
+  if (isTauriEnvironment() && state.open && state.url) {
+    void invokeCommand('desktop_browser_nav_action', { action: 'forward' }).catch(() => {});
+  }
   if (state.historyIndex < 0 || state.historyIndex >= state.history.length - 1) return false;
   const nextIndex = state.historyIndex + 1;
   const nextUrl = state.history[nextIndex] || '';
@@ -456,6 +477,9 @@ export function goForwardDesktopBrowser(): boolean {
 
 export function reloadDesktopBrowser(): void {
   if (!state.url) return;
+  if (isTauriEnvironment() && state.open) {
+    void invokeCommand('desktop_browser_nav_action', { action: 'reload' }).catch(() => {});
+  }
   state = {
     ...state,
     reloadNonce: state.reloadNonce + 1,
@@ -628,7 +652,7 @@ export function syncAgentBrowserFromActivities(params: {
 
 let bridgeInstalled = false;
 
-/** Installs the window CustomEvent listener for the Agent Browser Control Protocol (idempotent). */
+/** Installs the window CustomEvent + Tauri native WebView listeners for the Agent Browser Control Protocol (idempotent). */
 export function ensureDesktopBrowserEventBridge(): void {
   if (bridgeInstalled || typeof window === 'undefined') return;
   bridgeInstalled = true;
@@ -638,4 +662,29 @@ export function ensureDesktopBrowserEventBridge(): void {
       dispatchAgentBrowserCommand(custom.detail);
     }
   });
+
+  if (isTauriEnvironment()) {
+    void listenEvent<{ url?: string }>('desktop-browser-navigated', (payload) => {
+      if (payload?.url) {
+        navigateDesktopBrowser(payload.url, { fromNative: true });
+      }
+    }).catch(() => {});
+
+    void listenEvent<{ phase?: string; url?: string }>('desktop-browser-page-load', (payload) => {
+      const loading = payload?.phase === 'started';
+      if (state.nativeLoading !== loading) {
+        state = { ...state, nativeLoading: loading };
+        emitChange();
+      }
+      if (payload?.url && payload.phase === 'finished') {
+        navigateDesktopBrowser(payload.url, { fromNative: true });
+      }
+    }).catch(() => {});
+
+    void listenEvent<AgentBrowserCommand>('desktop-browser-agent-command', (payload) => {
+      if (payload?.action) {
+        dispatchAgentBrowserCommand(payload);
+      }
+    }).catch(() => {});
+  }
 }

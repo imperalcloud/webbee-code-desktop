@@ -1212,6 +1212,17 @@ fn merge_coding_context(
     };
 
     if let Some(obj) = ctx.as_object_mut() {
+        // Advertise native embedded Desktop Browser control tools alongside runner tools (#17)
+        let entry = obj
+            .entry("client_tools".to_string())
+            .or_insert_with(|| Value::Array(Vec::new()));
+        if let Some(arr) = entry.as_array_mut() {
+            for bt in crate::desktop_browser::BROWSER_AGENT_TOOLS {
+                if !arr.iter().any(|v| v.as_str() == Some(*bt)) {
+                    arr.push(Value::String((*bt).to_string()));
+                }
+            }
+        }
         obj.insert(
             "client_version".to_string(),
             Value::String(CLIENT_VERSION.to_string()),
@@ -2430,72 +2441,92 @@ async fn handle_stream_frame(
                 // the call's own run time, measured here where it runs (owner 12-15: a step's time is its call's, never
                 // the gap between two frames the window happened to receive -- `ls -la` was shown as 1560.0s)
                 let mut call_ms: Option<u64> = None;
-                let result_val = match crate::tools_runner::for_step_scoped(&ws_c, &gw_c, workspace_scope).await {
-                    None => {
-                        let why = crate::tools_runner::why_not_scoped(&ws_c, workspace_scope).await;
+                let result_val = if crate::desktop_browser::is_browser_tool(&tool) {
+                    if mode_c == "plan" && matches!(tool.as_str(), "browser_click" | "browser_type") {
                         json!({
                             "ok": false,
-                            "content": if why.is_empty() {
-                                "the agent's tools are not ready on this computer yet".to_string()
-                            } else {
-                                format!("the agent's tools are not ready on this computer yet: {}", why)
-                            }
+                            "content": format!("plan mode: {} modifies page state -- not run", tool)
                         })
+                    } else {
+                        let t0 = std::time::Instant::now();
+                        let out = crate::desktop_browser::execute_agent_tool(
+                            &app_c,
+                            &sid_c,
+                            &tool,
+                            &args,
+                        )
+                        .await;
+                        call_ms = Some(t0.elapsed().as_millis() as u64);
+                        out
                     }
-                    // a tool the executor did not name is never sent to it
-                    Some(r) if !r.knows(&tool) => json!({
-                        "ok": false,
-                        "content": format!("{} is not a tool of this computer's agent", tool)
-                    }),
-                    // plan mode fails closed: only the executor's own read-only allowlist runs
-                    Some(r) if mode_c == "plan" && !r.plan_allows(&tool) => json!({
-                        "ok": false,
-                        "content": format!("plan mode: {} is not a read-only tool -- not run", tool)
-                    }),
-                    Some(r) => {
-                        let mut v = if r.changes(&tool) {
-                            let _write_guard = lock_c.write().await;
-                            let t0 = std::time::Instant::now();
-                            let out = crate::tools_runner::call_with_recovery_scoped(
-                                Arc::clone(&r),
-                                &ws_c,
-                                &gw_c,
-                                workspace_scope,
-                                &tool,
-                                &args,
-                                &sid_c,
-                            )
-                            .await;
-                            call_ms = Some(t0.elapsed().as_millis() as u64);
-                            out
-                        } else {
-                            let _read_guard = lock_c.read().await;
-                            let t0 = std::time::Instant::now();
-                            let out = crate::tools_runner::call_with_recovery_scoped(
-                                Arc::clone(&r),
-                                &ws_c,
-                                &gw_c,
-                                workspace_scope,
-                                &tool,
-                                &args,
-                                &sid_c,
-                            )
-                            .await;
-                            call_ms = Some(t0.elapsed().as_millis() as u64);
-                            out
-                        };
-                        // where a changed file is (repository, branch, path) - for the person's eyes
-                        let rel = v.get("path").and_then(|p| p.as_str()).map(str::to_string);
-                        if let (Some(rel), Some(o)) = (rel, v.as_object_mut()) {
-                            let target_res = match workspace_scope {
-                                WorkspaceScope::Folder => workspace::resolve_within_workspace(&ws_c, &rel),
-                                WorkspaceScope::Computer => os_access::resolve_in_computer_scope(&ws_c, &rel),
-                            };
-                            if let Ok(target) = target_res {
-                                o.insert("place".to_string(), change_place(&target));
-                            }
+                } else {
+                    match crate::tools_runner::for_step_scoped(&ws_c, &gw_c, workspace_scope).await {
+                        None => {
+                            let why = crate::tools_runner::why_not_scoped(&ws_c, workspace_scope).await;
+                            json!({
+                                "ok": false,
+                                "content": if why.is_empty() {
+                                    "the agent's tools are not ready on this computer yet".to_string()
+                                } else {
+                                    format!("the agent's tools are not ready on this computer yet: {}", why)
+                                }
+                            })
                         }
-                        v
+                        // a tool the executor did not name is never sent to it
+                        Some(r) if !r.knows(&tool) => json!({
+                            "ok": false,
+                            "content": format!("{} is not a tool of this computer's agent", tool)
+                        }),
+                        // plan mode fails closed: only the executor's own read-only allowlist runs
+                        Some(r) if mode_c == "plan" && !r.plan_allows(&tool) => json!({
+                            "ok": false,
+                            "content": format!("plan mode: {} is not a read-only tool -- not run", tool)
+                        }),
+                        Some(r) => {
+                            let mut v = if r.changes(&tool) {
+                                let _write_guard = lock_c.write().await;
+                                let t0 = std::time::Instant::now();
+                                let out = crate::tools_runner::call_with_recovery_scoped(
+                                    Arc::clone(&r),
+                                    &ws_c,
+                                    &gw_c,
+                                    workspace_scope,
+                                    &tool,
+                                    &args,
+                                    &sid_c,
+                                )
+                                .await;
+                                call_ms = Some(t0.elapsed().as_millis() as u64);
+                                out
+                            } else {
+                                let _read_guard = lock_c.read().await;
+                                let t0 = std::time::Instant::now();
+                                let out = crate::tools_runner::call_with_recovery_scoped(
+                                    Arc::clone(&r),
+                                    &ws_c,
+                                    &gw_c,
+                                    workspace_scope,
+                                    &tool,
+                                    &args,
+                                    &sid_c,
+                                )
+                                .await;
+                                call_ms = Some(t0.elapsed().as_millis() as u64);
+                                out
+                            };
+                            // where a changed file is (repository, branch, path) - for the person's eyes
+                            let rel = v.get("path").and_then(|p| p.as_str()).map(str::to_string);
+                            if let (Some(rel), Some(o)) = (rel, v.as_object_mut()) {
+                                let target_res = match workspace_scope {
+                                    WorkspaceScope::Folder => workspace::resolve_within_workspace(&ws_c, &rel),
+                                    WorkspaceScope::Computer => os_access::resolve_in_computer_scope(&ws_c, &rel),
+                                };
+                                if let Ok(target) = target_res {
+                                    o.insert("place".to_string(), change_place(&target));
+                                }
+                            }
+                            v
+                        }
                     }
                 };
 
@@ -3318,7 +3349,19 @@ mod tests {
         assert!(!tz.is_empty(), "expected non-empty client_tz_label");
         assert_eq!(fallback["client_version"], CLIENT_VERSION);
         assert_eq!(fallback["client_capabilities"], json!(CLIENT_CAPABILITIES));
-        assert_eq!(fallback["client_tools"], json!(["read_file"]));
+        assert_eq!(
+            fallback["client_tools"],
+            json!([
+                "read_file",
+                "browser_open",
+                "browser_navigate",
+                "browser_read",
+                "browser_click",
+                "browser_type",
+                "browser_scroll",
+                "browser_close"
+            ])
+        );
         assert_eq!(fallback["workspace_scope"], "folder");
         assert_eq!(fallback["strict_workspace_root"], true);
         assert_eq!(fallback["mode"], "default");

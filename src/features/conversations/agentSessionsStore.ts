@@ -374,7 +374,12 @@ export function compactAgentSessionsForLocalStorage(
   return shrink(sessions.slice(0, 12), 0, 0);
 }
 
-export function savePersistedAgentSessions(
+let pendingAgentSaveSessions: AgentSessionRuntimeState[] | null = null;
+let pendingAgentSaveSkipLocalDb = false;
+let pendingAgentSaveTimer: ReturnType<typeof setTimeout> | null = null;
+let agentSaveUnloadHooked = false;
+
+function performSavePersistedAgentSessions(
   sessions: AgentSessionRuntimeState[],
   opts?: { skipLocalDb?: boolean }
 ): void {
@@ -439,6 +444,49 @@ export function savePersistedAgentSessions(
   } catch {
     // ignore quota / storage errors
   }
+}
+
+export function flushPersistedAgentSessions(): void {
+  if (pendingAgentSaveTimer) {
+    clearTimeout(pendingAgentSaveTimer);
+    pendingAgentSaveTimer = null;
+  }
+  const sessions = pendingAgentSaveSessions;
+  if (!sessions) return;
+  const skipLocalDb = pendingAgentSaveSkipLocalDb;
+  pendingAgentSaveSessions = null;
+  pendingAgentSaveSkipLocalDb = false;
+  performSavePersistedAgentSessions(sessions, { skipLocalDb });
+}
+
+export function savePersistedAgentSessions(
+  sessions: AgentSessionRuntimeState[],
+  opts?: { skipLocalDb?: boolean; immediate?: boolean; debounceMs?: number }
+): void {
+  if (typeof window === 'undefined') return;
+  if (!agentSaveUnloadHooked && typeof window.addEventListener === 'function') {
+    agentSaveUnloadHooked = true;
+    window.addEventListener('pagehide', flushPersistedAgentSessions);
+    window.addEventListener('beforeunload', flushPersistedAgentSessions);
+  }
+  const debounceMs = opts?.immediate ? 0 : (opts?.debounceMs ?? 0);
+  if (debounceMs <= 0) {
+    pendingAgentSaveSessions = null;
+    if (pendingAgentSaveTimer) {
+      clearTimeout(pendingAgentSaveTimer);
+      pendingAgentSaveTimer = null;
+    }
+    performSavePersistedAgentSessions(sessions, opts);
+    return;
+  }
+  pendingAgentSaveSessions = sessions;
+  pendingAgentSaveSkipLocalDb = Boolean(opts?.skipLocalDb);
+  if (pendingAgentSaveTimer) {
+    clearTimeout(pendingAgentSaveTimer);
+  }
+  pendingAgentSaveTimer = setTimeout(() => {
+    flushPersistedAgentSessions();
+  }, debounceMs);
 }
 
 export async function hydrateCachedAgentSessions(): Promise<AgentSessionRuntimeState[]> {

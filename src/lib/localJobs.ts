@@ -301,45 +301,123 @@ function previewWork(): LocalWork {
   };
 }
 
-/** Everything that runs on this computer now, adaptive (2 s while active, 15 s idle) and immediate when changed. */
+const EMPTY_LOCAL_WORK: LocalWork = { held: [], jobs: [], tools: [] };
+
+function localWorkSignature(work: LocalWork): string {
+  const heldSig = work.held.map((h) => `${h.req_id}:${h.session_id}:${h.started}`).join('|');
+  const jobsSig = work.jobs
+    .map((j) => `${j.name}:${j.state}:${j.exit_code ?? ''}:${j.reported}:${j.started}`)
+    .join('|');
+  const toolsSig = work.tools.map((t) => `${t.req_id}:${t.session_id}:${t.tool}:${t.started}`).join('|');
+  return `${heldSig}#${jobsSig}#${toolsSig}`;
+}
+
+let sharedLocalWork: LocalWork = EMPTY_LOCAL_WORK;
+let sharedLocalWorkSig = localWorkSignature(EMPTY_LOCAL_WORK);
+const localWorkListeners = new Set<() => void>();
+let localWorkPollerStop: (() => void) | null = null;
+let localWorkInFlight = false;
+
+function notifyLocalWorkListeners(): void {
+  for (const listener of localWorkListeners) {
+    try {
+      listener();
+    } catch {
+      // isolate listener errors
+    }
+  }
+}
+
+async function pollSharedLocalWork(): Promise<LocalWork> {
+  if (!isTauriEnvironment()) return sharedLocalWork;
+  if (localWorkInFlight) return sharedLocalWork;
+  localWorkInFlight = true;
+  try {
+    const [held, jobs, tools] = await Promise.all([heldCommands(), scanJobs(), runningTools()]);
+    const next: LocalWork = { held, jobs, tools };
+    const nextSig = localWorkSignature(next);
+    if (nextSig !== sharedLocalWorkSig) {
+      sharedLocalWork = next;
+      sharedLocalWorkSig = nextSig;
+      notifyLocalWorkListeners();
+    }
+    return sharedLocalWork;
+  } finally {
+    localWorkInFlight = false;
+  }
+}
+
+function ensureLocalWorkPoller(): void {
+  if (localWorkPollerStop || !isTauriEnvironment()) return;
+  let stop = false;
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+
+  const scheduleNext = (delayMs: number) => {
+    if (stop) return;
+    if (timerId !== null) clearTimeout(timerId);
+    timerId = setTimeout(() => {
+      timerId = null;
+      void tick();
+    }, delayMs);
+  };
+
+  const tick = async () => {
+    if (stop) return;
+    const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+    if (hidden) {
+      scheduleNext(15_000);
+      return;
+    }
+    const latest = await pollSharedLocalWork();
+    if (stop) return;
+    const active =
+      latest.held.length > 0 ||
+      latest.tools.length > 0 ||
+      latest.jobs.some((j) => j.state === 'running');
+    scheduleNext(active ? 2_000 : 15_000);
+  };
+
+  const wake = () => {
+    if (stop) return;
+    scheduleNext(0);
+  };
+
+  // Defer the initial scan by one animation frame so opening Agent/Tasks tabs paints immediately without IPC stall.
+  scheduleNext(80);
+  window.addEventListener(JOBS_CHANGED_EVENT, wake);
+  document.addEventListener('visibilitychange', wake);
+
+  localWorkPollerStop = () => {
+    stop = true;
+    if (timerId !== null) clearTimeout(timerId);
+    window.removeEventListener(JOBS_CHANGED_EVENT, wake);
+    document.removeEventListener('visibilitychange', wake);
+    localWorkPollerStop = null;
+  };
+}
+
+/** Staged startup pre-warm: populates local jobs/held state in background once the app frame is interactive. */
+export function prewarmLocalWork(): void {
+  if (!isTauriEnvironment()) return;
+  void pollSharedLocalWork();
+}
+
+/** Everything that runs on this computer now: single shared poller, structural dedup (0 redundant renders). */
 export function useLocalWork(enabled = true): LocalWork {
-  const [work, setWork] = useState<LocalWork>(() => (isPreviewRuntime() ? previewWork() : { held: [], jobs: [], tools: [] }));
+  const [work, setWork] = useState<LocalWork>(() =>
+    isPreviewRuntime() ? previewWork() : sharedLocalWork
+  );
   useEffect(() => {
     if (!enabled || !isTauriEnvironment()) return;
-    let stop = false;
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-    const load = async () => {
-      if (stop) return;
-      const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
-      if (hidden) {
-        timerId = setTimeout(() => void load(), 15_000);
-        return;
-      }
-      const [held, jobs, tools] = await Promise.all([heldCommands(), scanJobs(), runningTools()]);
-      if (stop) return;
-      setWork({ held, jobs, tools });
-      const active =
-        held.length > 0 ||
-        tools.length > 0 ||
-        jobs.some((j) => j.state === 'running');
-      timerId = setTimeout(() => void load(), active ? 2_000 : 15_000);
-    };
-    const wake = () => {
-      if (stop) return;
-      if (timerId !== null) {
-        clearTimeout(timerId);
-        timerId = null;
-      }
-      void load();
-    };
-    void load();
-    window.addEventListener(JOBS_CHANGED_EVENT, wake);
-    document.addEventListener('visibilitychange', wake);
+    const onUpdate = () => setWork(sharedLocalWork);
+    localWorkListeners.add(onUpdate);
+    setWork(sharedLocalWork);
+    ensureLocalWorkPoller();
     return () => {
-      stop = true;
-      if (timerId !== null) clearTimeout(timerId);
-      window.removeEventListener(JOBS_CHANGED_EVENT, wake);
-      document.removeEventListener('visibilitychange', wake);
+      localWorkListeners.delete(onUpdate);
+      if (localWorkListeners.size === 0 && localWorkPollerStop) {
+        localWorkPollerStop();
+      }
     };
   }, [enabled]);
   return work;

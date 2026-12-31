@@ -163,14 +163,8 @@ export const DesktopFileViewerModal: React.FC<DesktopFileViewerModalProps> = ({
           }
 
           if (file.kind === 'pdf' || file.kind === 'image') {
-            const signed = await createBusSignedUrl(file.fileId, 600);
-            if (cancelled) return;
-            const safeSigned = sanitizeEmbedFileUrl(signed.ok ? signed.url : null);
-            if (safeSigned) {
-              setEmbedUrl(safeSigned);
-              setLoading(false);
-              return;
-            }
+            // Prefer authenticated /v1/files/{id}/content bytes -> reusable data URL
+            // so images and PDFs never fail with 410 when reopened (signed links are one-time nonces).
             const raw = await getBusFileContent(file.fileId);
             if (cancelled) return;
             if (raw.ok && raw.data_base64) {
@@ -184,7 +178,15 @@ export const DesktopFileViewerModal: React.FC<DesktopFileViewerModalProps> = ({
               setLoading(false);
               return;
             }
-            setError(signed.error || raw.error || tx('fileViewer.load_failed'));
+            const signed = await createBusSignedUrl(file.fileId, 600);
+            if (cancelled) return;
+            const safeSigned = sanitizeEmbedFileUrl(signed.ok ? signed.url : null);
+            if (safeSigned) {
+              setEmbedUrl(safeSigned);
+              setLoading(false);
+              return;
+            }
+            setError(raw.error || signed.error || tx('fileViewer.load_failed'));
             setLoading(false);
             return;
           }
