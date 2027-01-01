@@ -1,6 +1,6 @@
 [package]
 name = "webbee-code-desktop"
-version = "0.2.50"
+version = "0.2.51"
 description = "Webbee — Imperal Cloud AI OS Unified Desktop & Mobile App"
 authors = ["Imperal, Inc."]
 edition = "2021"
@@ -39,6 +39,7 @@ base64 = "0.23.1"
 aes-gcm = "0.10"
 hex = "0.4.3"
 rusqlite = { version = "0.32", features = ["bundled"] }
+imperal-client-core = { git = "https://github.com/imperalcloud/imperal-client-core.git", tag = "v0.1.0" }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "2.0", features = ["tray-icon", "unstable"] }
