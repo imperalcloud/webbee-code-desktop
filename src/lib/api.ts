@@ -5,16 +5,12 @@ import { pairingClientInfo } from './deviceInfo';
 import { parsePinned } from './pinnedApps';
 // Imperal Cloud Gateway API Client
 import { UserAccount, ExtensionApp, MarketplaceCategoryCount, MarketplaceListResponse, MarketplaceReview, CloudByollmConfig, CloudByollmModelsResponse, CloudByollmTestRequest, CloudByollmTestResponse, CloudByollmUpdatePayload, OpenRouterOAuthExchangeResponse, OpenRouterOAuthStartResponse } from '@imperal/ui-kit/work';
-import { filterMarketplaceCatalogApps, filterMarketplaceCategories } from '@imperal/ui-kit/shell';
 
 import type { MemoryAccessPolicy } from './memoryAccessPolicy';
-import { normalizeMemoryAccessPolicy } from './memoryAccessPolicy';
 import {
   hydrateChatPinsFromCloudAttributes,
-  mergeServerConversationPins,
   setChatPinsCloudWriter,
   setChatPinsOwner,
-  type ServerConversationPin,
 } from './chatPins';
 import { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL, isValidGatewayUrl } from './imperalConfig';
 import {
@@ -22,7 +18,7 @@ import {
   type PaymentMethodDescriptor,
   type PaymentProviderCatalog,
 } from './billingPayments';
-import type { ApiRequestOptions, ApiRequester } from './api/types';
+import type { ApiErrorLike, ApiRequestOptions, ApiRequester } from './api/types';
 import {
   fetchBillingPaymentMethods,
   fetchBillingPaymentProviders,
@@ -56,6 +52,67 @@ import {
   postCreateShare,
   removeShare,
 } from './api/sharesApi';
+import {
+  fetchActiveAgentSessions,
+  fetchAgentMemoryPolicy,
+  fetchAgentSessionThread,
+  fetchAgentsRoom,
+  fetchOrchestraRooms,
+  fetchOrchestraSessionRooms,
+  parseActiveTasksResponse,
+  patchAgentMemoryPolicy,
+  patchAgentSessionLabel,
+  postActOrchestraRoom,
+  postAgentSessionMode,
+  postAgentSessionTier,
+  postDropAgentMessage,
+  postInjectAgentMessage,
+  postRegisterAgentSession,
+} from './api/agentsApi';
+import {
+  fetchChatMessages,
+  fetchChatProjects,
+  fetchChatTurnLive,
+  fetchConversationMessages,
+  fetchConversationMessagesPage,
+  patchRenameConversation,
+  patchUpdateChatProject,
+  patchUpdateConversation,
+  postActivateConversation,
+  postCreateChatProject,
+  postCreateConversation,
+  postSendChatMessage,
+  postStopChatTurn,
+  removeChatProject,
+  removeConversation,
+} from './api/conversationsApi';
+import {
+  buildMarketplaceAppIconUrl,
+  deleteUninstallExtension,
+  fetchAutomations,
+  fetchInstalledExtensions,
+  fetchMarketplaceAppDetail,
+  fetchMarketplaceAppReviews,
+  fetchMarketplaceApps,
+  fetchMarketplaceAppsPage,
+  fetchMarketplaceCategories,
+  postCallExtension,
+  postCallExtensionBatch,
+  postInstallExtension,
+  postPauseAutomation,
+  postResumeAutomation,
+  removeAutomation,
+  setExtensionEnabled,
+  streamCallExtensionBatch,
+} from './api/extensionsApi';
+import {
+  fetchVoiceLimits,
+  fetchVoiceReplyPref,
+  fetchVoices,
+  postSpeakText,
+  postTranscribeAudio,
+  putVoiceReplyPref,
+} from './api/filesApi';
 export { DEFAULT_GATEWAY_URL, DEFAULT_PANEL_URL };
 export type { AuthSessionItem, SpendSummary };
 
@@ -139,7 +196,7 @@ export function parseRetryAfterMs(raw: string | null | undefined): number | unde
  * missing route. A 404 the gateway answers itself (a code, or its own words such as "no such user") is a real
  * answer and is shown, never mistaken for "not rolled out" (spec 2026-12-12 section 4; Rust twin in rooms.rs).
  */
-export function isDoorMissing(err: ApiRequestError): boolean {
+export function isDoorMissing(err: ApiErrorLike): boolean {
   if (err.status === 405 || err.status === 501) return true;
   if (err.status !== 404 || err.errorCode) return false;
   const d = (err.detail || '').trim();
@@ -1004,41 +1061,7 @@ class ApiClient {
   }
 
   async getActiveSessions(opts?: { silent?: boolean }): Promise<Array<{ id: string; slot_id: string; repo_key: string; title: string; kind?: string; status?: 'active' | 'idle' | 'stopped' | 'running' | 'completed' | 'paused'; started?: string; terminal_online?: boolean }>> {
-    const raw = await this.request<unknown>('/v1/agent/sessions/active', {
-      silent: opts?.silent,
-    });
-    const items: Array<Record<string, unknown>> = Array.isArray(raw)
-      ? (raw as Array<Record<string, unknown>>)
-      : raw && typeof raw === 'object' && Array.isArray((raw as { sessions?: unknown }).sessions)
-        ? ((raw as { sessions: Array<Record<string, unknown>> }).sessions)
-        : [];
-    const allowedStatuses = new Set(['active', 'idle', 'stopped', 'running', 'completed', 'paused']);
-    return items
-      .map((item) => {
-        const id = String(item.session_id ?? item.id ?? '').trim();
-        if (!id) return null;
-        const slotId = String(item.slot ?? item.slot_id ?? '').trim();
-        const kind = typeof item.kind === 'string' ? item.kind : undefined;
-        const repoKey = String(item.repo_key ?? item.workspace ?? item.project ?? kind ?? '').trim();
-        const rawTitle = String(item.title ?? item.name ?? '').trim();
-        const title = rawTitle || (slotId ? `${kind || 'session'} · ${slotId}` : id);
-        const rawStatus = typeof item.status === 'string' ? item.status.toLowerCase() : undefined;
-        const status =
-          rawStatus && allowedStatuses.has(rawStatus)
-            ? (rawStatus as 'active' | 'idle' | 'stopped' | 'running' | 'completed' | 'paused')
-            : undefined;
-        return {
-          id,
-          slot_id: slotId,
-          repo_key: repoKey,
-          title,
-          kind,
-          status,
-          started: typeof item.started === 'string' ? item.started : undefined,
-          terminal_online: typeof item.terminal_online === 'boolean' ? item.terminal_online : undefined,
-        };
-      })
-      .filter((x): x is NonNullable<typeof x> => x !== null);
+    return fetchActiveAgentSessions(this.domainRequest, opts);
   }
 
   async createConversation(
@@ -1046,15 +1069,7 @@ class ApiClient {
     _roomId?: string,
     projectId?: string | null
   ): Promise<Record<string, unknown>> {
-    const cleanPid = typeof projectId === 'string' && projectId.trim() ? projectId.trim() : null;
-    const body: Record<string, unknown> = { title, primary_surface: getClientSurface() };
-    if (cleanPid) {
-      body.project_id = cleanPid;
-    }
-    return this.request('/v1/conversations', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    });
+    return postCreateConversation(this.domainRequest, title, _roomId, projectId);
   }
 
   async sendChatMessage(params: {
@@ -1080,65 +1095,7 @@ class ApiClient {
     acting_as?: string | null;
     ts?: unknown;
   }> {
-    const cleanText = String(params.text ?? '').trim();
-    if (!cleanText) {
-      throw new Error('Message text must not be empty');
-    }
-    const surface = getClientSurface();
-    const body: Record<string, unknown> = {
-      text: cleanText,
-      surface,
-    };
-    const cid = typeof params.conversation_id === 'string' ? params.conversation_id.trim() : '';
-    if (cid && /^[A-Za-z0-9_-]{1,128}$/.test(cid)) {
-      body.conversation_id = cid;
-    }
-    const cmid = typeof params.client_msg_id === 'string' ? params.client_msg_id.trim() : '';
-    if (cmid && /^[A-Za-z0-9_.:-]{1,128}$/.test(cmid)) {
-      body.client_msg_id = cmid;
-    }
-    const oid = typeof params.owner_id === 'string' ? params.owner_id.trim() : '';
-    const hasOwner = Boolean(oid && /^[A-Za-z0-9_-]{1,128}$/.test(oid));
-    if (hasOwner) {
-      body.owner_id = oid;
-    }
-    if (!hasOwner) {
-      const eid = typeof params.ext_id === 'string' ? params.ext_id.trim() : '';
-      if (eid && /^[A-Za-z0-9_.-]{1,128}$/.test(eid)) {
-        body.ext_id = eid;
-      }
-      if (Array.isArray(params.attachments) && params.attachments.length > 0) {
-        const validAtt = params.attachments
-          .filter((a): a is Record<string, unknown> => Boolean(a && typeof a === 'object'))
-          .slice(0, 20);
-        if (validAtt.length > 0) {
-          body.attachments = validAtt;
-        }
-      }
-    }
-    if (params.voice_mode === 'live' || params.voice_mode === 'off') {
-      body.voice_mode = params.voice_mode;
-    }
-
-    try {
-      return await this.request('/v1/chat/send', {
-        method: 'POST',
-        body: JSON.stringify(body),
-      });
-    } catch (err) {
-      if (
-        surface === 'ios' &&
-        err instanceof ApiRequestError &&
-        err.status === 400 &&
-        /surface/i.test(err.detail || err.message)
-      ) {
-        return this.request('/v1/chat/send', {
-          method: 'POST',
-          body: JSON.stringify({ ...body, surface: 'ios-phone' }),
-        });
-      }
-      throw err;
-    }
+    return postSendChatMessage(this.domainRequest, params);
   }
 
   async pollChatTurnLive(
@@ -1153,11 +1110,7 @@ class ApiClient {
     error?: string | null;
     cursor?: string;
   }> {
-    const afterPattern = /^[0-9]{1,20}-[0-9]{1,10}$/;
-    const cursor = after && afterPattern.test(after.trim()) ? after.trim() : '0-0';
-    return this.request(
-      `/v1/chat/turn/${encodeURIComponent(assistantMessageId)}/live?after=${encodeURIComponent(cursor)}`
-    );
+    return fetchChatTurnLive(this.domainRequest, assistantMessageId, after);
   }
 
   async stopChatTurn(params?: {
@@ -1165,17 +1118,14 @@ class ApiClient {
     workflow_id?: string;
     conversation_id?: string;
   }): Promise<Record<string, unknown>> {
-    return this.request('/v1/chat/stop', {
-      method: 'POST',
-      body: JSON.stringify(params || {}),
-    });
+    return postStopChatTurn(this.domainRequest, params);
   }
 
   async getChatMessages(limit: number = 50): Promise<Record<string, unknown>> {
-    return this.request(`/v1/chat/messages?limit=${encodeURIComponent(String(limit))}`);
+    return fetchChatMessages(this.domainRequest, limit);
   }
 
-    /**
+  /**
    * Incremental catch-up / history read for a specific conversation:
    * `GET /v1/conversations/{conversation_id}/messages?limit=...&after_seq=...&before_seq=...&owner_id=...`
    * Falls back to `GET /v1/agent/sessions/{session_id}/thread` on 404 for marathon-/coding-/mcp- agent sessions.
@@ -1195,73 +1145,7 @@ class ApiClient {
     owner_id?: string;
     usage?: Record<string, unknown> | null;
   }> {
-    const sid = sessionId.trim();
-    if (!sid || !/^[A-Za-z0-9_-]{1,128}$/.test(sid)) {
-      throw new Error('Invalid session_id');
-    }
-    const params = new URLSearchParams();
-    if (typeof opts?.after_seq === 'number' && opts.after_seq > 0) {
-      params.set('after_seq', String(Math.floor(opts.after_seq)));
-    }
-    const oid = typeof opts?.owner_id === 'string' ? opts.owner_id.trim() : '';
-    if (oid && /^[A-Za-z0-9_-]{1,128}$/.test(oid)) {
-      params.set('owner_id', oid);
-    }
-    const qs = params.toString();
-    const basePath = `/v1/agent/sessions/${encodeURIComponent(sid)}/thread`;
-    const raw = await this.request<Record<string, unknown>>(
-      qs ? `${basePath}?${qs}` : basePath,
-      { silent: opts?.silent }
-    );
-    const workingModel =
-      typeof raw?.working_model === 'string' && raw.working_model.trim()
-        ? raw.working_model.trim()
-        : undefined;
-    const usage =
-      raw?.usage && typeof raw.usage === 'object'
-        ? (raw.usage as Record<string, unknown>)
-        : null;
-    const rawMessages = Array.isArray(raw?.messages) ? raw.messages : [];
-    const messages = rawMessages
-      .filter((m): m is Record<string, unknown> => Boolean(m && typeof m === 'object'))
-      .map((m, idx) => {
-        const seq = typeof m.seq === 'number' ? m.seq : undefined;
-        const id =
-          typeof m.id === 'string' && m.id.trim()
-            ? m.id
-            : seq !== undefined
-              ? `${sid}_seq_${seq}`
-              : `${sid}_msg_${idx}`;
-        const existingMeta =
-          m.metadata && typeof m.metadata === 'object'
-            ? { ...(m.metadata as Record<string, unknown>) }
-            : {};
-        if (typeof m.kind === 'string' && m.kind.trim() && !existingMeta.kind) {
-          existingMeta.kind = m.kind;
-        }
-        if (typeof m.actor_id === 'string' && m.actor_id.trim() && !existingMeta.actor_id) {
-          existingMeta.actor_id = m.actor_id;
-        }
-        if (usage && !existingMeta.session_usage) {
-          existingMeta.session_usage = usage;
-        }
-        return {
-          ...m,
-          id,
-          role: typeof m.role === 'string' && m.role.trim() ? m.role : 'assistant',
-          content: typeof m.content === 'string' ? m.content : String(m.text ?? ''),
-          ...(workingModel && !m.model ? { model: workingModel } : {}),
-          ...(Object.keys(existingMeta).length > 0 ? { metadata: existingMeta } : {}),
-        };
-      });
-    return {
-      messages,
-      working_model: workingModel,
-      last_seq: typeof raw?.last_seq === 'number' ? raw.last_seq : undefined,
-      folded_seq: typeof raw?.folded_seq === 'number' ? raw.folded_seq : undefined,
-      owner_id: typeof raw?.owner_id === 'string' ? raw.owner_id : undefined,
-      usage,
-    };
+    return fetchAgentSessionThread(this.domainRequest, sessionId, opts);
   }
 
   async getConversationMessagesPage(
@@ -1279,92 +1163,12 @@ class ApiClient {
     next_before_seq: number | null;
     last_seq: number | null;
   }> {
-    const cid = conversationId.trim();
-    if (!cid || !/^[A-Za-z0-9_-]{1,128}$/.test(cid)) {
-      throw new Error('Invalid conversation_id');
-    }
-    const params = new URLSearchParams();
-    const limit = Math.max(1, Math.min(500, Math.floor(opts?.limit ?? 200)));
-    params.set('limit', String(limit));
-    if (typeof opts?.after_seq === 'number' && opts.after_seq > 0) {
-      params.set('after_seq', String(Math.floor(opts.after_seq)));
-    }
-    if (typeof opts?.before_seq === 'number' && opts.before_seq > 0) {
-      params.set('before_seq', String(Math.floor(opts.before_seq)));
-    }
-    const oid = typeof opts?.owner_id === 'string' ? opts.owner_id.trim() : '';
-    if (oid && /^[A-Za-z0-9_-]{1,128}$/.test(oid)) {
-      params.set('owner_id', oid);
-    }
-    let raw: unknown;
-    try {
-      raw = await this.request<unknown>(
-        `/v1/conversations/${encodeURIComponent(cid)}/messages?${params.toString()}`,
-        { silent: opts?.silent }
-      );
-    } catch (err) {
-      if (
-        err instanceof ApiRequestError &&
-        err.status === 404 &&
-        /^(marathon|coding|mcp)-/i.test(cid)
-      ) {
-        const thread = await this.getAgentSessionThread(cid, {
-          after_seq: opts?.after_seq,
-          owner_id: opts?.owner_id,
-          silent: opts?.silent,
-        });
-        return {
-          messages: thread.messages,
-          has_more: false,
-          next_before_seq: null,
-          last_seq: typeof thread.last_seq === 'number' ? thread.last_seq : null,
-        };
-      }
-      throw err;
-    }
-    if (Array.isArray(raw)) {
-      return {
-        messages: raw as Array<Record<string, unknown>>,
-        has_more: false,
-        next_before_seq: null,
-        last_seq: null,
-      };
-    }
-    if (raw && typeof raw === 'object') {
-      const obj = raw as Record<string, unknown>;
-      const list = obj.messages ?? obj.items ?? obj.data;
-      const topUsage =
-        (obj.session_usage && typeof obj.session_usage === 'object'
-          ? (obj.session_usage as Record<string, unknown>)
-          : obj.usage && typeof obj.usage === 'object'
-            ? (obj.usage as Record<string, unknown>)
-            : null);
-      const messages = Array.isArray(list)
-        ? !topUsage
-          ? (list as Array<Record<string, unknown>>)
-          : (list as Array<Record<string, unknown>>).map((m) => {
-              if (!m || typeof m !== 'object') return m;
-              const existingMeta =
-                m.metadata && typeof m.metadata === 'object'
-                  ? { ...(m.metadata as Record<string, unknown>) }
-                  : {};
-              if (!existingMeta.session_usage) {
-                existingMeta.session_usage = topUsage;
-              }
-              return { ...m, metadata: existingMeta };
-            })
-        : [];
-      if (Array.isArray(obj.pins)) {
-        mergeServerConversationPins(cid, obj.pins as ServerConversationPin[]);
-      }
-      return {
-        messages,
-        has_more: Boolean(obj.has_more),
-        next_before_seq: typeof obj.next_before_seq === 'number' ? obj.next_before_seq : null,
-        last_seq: typeof obj.last_seq === 'number' ? obj.last_seq : null,
-      };
-    }
-    return { messages: [], has_more: false, next_before_seq: null, last_seq: null };
+    return fetchConversationMessagesPage(
+      this.domainRequest,
+      (sid, threadOpts) => this.getAgentSessionThread(sid, threadOpts),
+      conversationId,
+      opts
+    );
   }
 
   async getConversationMessages(
@@ -1377,8 +1181,12 @@ class ApiClient {
       silent?: boolean;
     }
   ): Promise<Array<Record<string, unknown>>> {
-    const page = await this.getConversationMessagesPage(conversationId, opts);
-    return page.messages;
+    return fetchConversationMessages(
+      this.domainRequest,
+      (sid, threadOpts) => this.getAgentSessionThread(sid, threadOpts),
+      conversationId,
+      opts
+    );
   }
 
   async streamChatTurn(
@@ -1715,14 +1523,7 @@ class ApiClient {
     steerIid: string,
     files?: Array<{ file_id: string; name: string }>
   ): Promise<boolean> {
-    const res = await this.request<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sessionId)}/inject`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      // files go as the attachments field (gateway 2761d1a), the same shape as the chat's
-      body: JSON.stringify({ text, steer_iid: steerIid, ...(files && files.length ? { attachments: files.slice(0, 20) } : {}) }),
-      silent: true,
-    });
-    return Boolean(res?.ok);
+    return postInjectAgentMessage(this.domainRequest, sessionId, text, steerIid, files);
   }
 
   /**
@@ -1733,35 +1534,7 @@ class ApiClient {
     sessionId: string,
     label: string
   ): Promise<{ ok: boolean; session_id: string; label: string; vault_synced?: boolean }> {
-    const sid = sessionId.trim();
-    if (!sid) {
-      throw new Error('session_id is required');
-    }
-    const cleanLabel = label
-      .replace(/[\u0000-\u001F\u007F]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 64);
-    if (!cleanLabel) {
-      throw new Error('label must contain non-empty printable text');
-    }
-    const res = await this.request<{
-      ok?: boolean;
-      session_id?: string;
-      label?: string;
-      vault_synced?: boolean;
-    }>(`/v1/agent/sessions/${encodeURIComponent(sid)}/label`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ label: cleanLabel }),
-      silent: true,
-    });
-    return {
-      ok: Boolean(res?.ok ?? true),
-      session_id: typeof res?.session_id === 'string' && res.session_id.trim() ? res.session_id.trim() : sid,
-      label: typeof res?.label === 'string' && res.label.trim() ? res.label.trim() : cleanLabel,
-      ...(typeof res?.vault_synced === 'boolean' ? { vault_synced: res.vault_synced } : {}),
-    };
+    return patchAgentSessionLabel(this.domainRequest, sessionId, label);
   }
 
   /**
@@ -1772,24 +1545,7 @@ class ApiClient {
     sessionId: string,
     mode: string
   ): Promise<{ ok: boolean; session_id: string; mode: string }> {
-    const sid = sessionId.trim();
-    if (!sid) {
-      throw new Error('session_id is required');
-    }
-    const cleanMode = mode.trim().toLowerCase();
-    if (!cleanMode) {
-      throw new Error('mode is required');
-    }
-    await this.request<Record<string, unknown>>(
-      `/v1/agent/sessions/${encodeURIComponent(sid)}/mode`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: cleanMode }),
-        silent: true,
-      }
-    );
-    return { ok: true, session_id: sid, mode: cleanMode };
+    return postAgentSessionMode(this.domainRequest, sessionId, mode);
   }
 
   /**
@@ -1800,21 +1556,7 @@ class ApiClient {
     sessionId: string,
     tier: string
   ): Promise<{ ok: boolean; session_id: string; tier: string }> {
-    const sid = sessionId.trim();
-    if (!sid) {
-      throw new Error('session_id is required');
-    }
-    const cleanTier = tier.trim().toLowerCase();
-    await this.request<Record<string, unknown>>(
-      `/v1/agent/sessions/${encodeURIComponent(sid)}/tier`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tier: cleanTier }),
-        silent: true,
-      }
-    );
-    return { ok: true, session_id: sid, tier: cleanTier };
+    return postAgentSessionTier(this.domainRequest, sessionId, tier);
   }
 
   /**
@@ -1843,53 +1585,7 @@ class ApiClient {
     label?: string | null;
     registered: boolean;
   }> {
-    try {
-      // Strictly canonical RegisterSessionRequest keys (OpenAPI POST /v1/agent/sessions/register).
-      const payload: Record<string, unknown> = {
-        surface: input.surface || getClientSurface(),
-      };
-      for (const k of [
-        'session_id',
-        'project_id',
-        'label',
-        'slot',
-        'device_id',
-        'machine_id',
-        'host',
-        'device_name',
-        'device_kind',
-        'cwd',
-        'repo_key',
-        'goal',
-      ] as const) {
-        const v = input[k];
-        if (typeof v === 'string' && v.trim()) payload[k] = v.trim();
-      }
-      const res = await this.request<{
-        session_id?: string;
-        project_id?: string | null;
-        label?: string | null;
-        registered?: boolean;
-      }>('/v1/agent/sessions/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        silent: true,
-      });
-      const sid = typeof res?.session_id === 'string' && res.session_id.trim() ? res.session_id.trim() : null;
-      const requestedLabel = typeof input.label === 'string' && input.label.trim() ? input.label.trim() : null;
-      const resolvedLabel =
-        (typeof res?.label === 'string' && res.label.trim() ? res.label.trim() : null) || requestedLabel;
-      return {
-        ok: Boolean(sid),
-        session_id: sid,
-        project_id: typeof res?.project_id === 'string' ? res.project_id : null,
-        label: resolvedLabel,
-        registered: Boolean(res?.registered ?? sid),
-      };
-    } catch {
-      return { ok: false, session_id: null, registered: false };
-    }
+    return postRegisterAgentSession(this.domainRequest, input);
   }
 
   /**
@@ -1899,33 +1595,7 @@ class ApiClient {
   async getAgentMemoryPolicy(
     sessionId: string
   ): Promise<{ ok: boolean; policy: MemoryAccessPolicy; unsupported?: boolean; error?: string }> {
-    const sid = encodeURIComponent(sessionId.trim());
-    try {
-      const res = await this.request<{
-        memory_access?: unknown;
-        policy?: unknown;
-        mode?: unknown;
-      }>(`/v1/agent/sessions/${sid}/memory-policy`, { silent: true });
-      const raw = res?.memory_access ?? res?.policy ?? res;
-      return {
-        ok: true,
-        policy: normalizeMemoryAccessPolicy(raw),
-      };
-    } catch (err) {
-      if (err instanceof ApiRequestError && [404, 405, 501].includes(err.status)) {
-        return {
-          ok: false,
-          policy: normalizeMemoryAccessPolicy(null),
-          unsupported: true,
-          error: err.message,
-        };
-      }
-      return {
-        ok: false,
-        policy: normalizeMemoryAccessPolicy(null),
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
+    return fetchAgentMemoryPolicy(this.domainRequest, sessionId);
   }
 
   /**
@@ -1936,38 +1606,7 @@ class ApiClient {
     sessionId: string,
     policy: MemoryAccessPolicy
   ): Promise<{ ok: boolean; policy: MemoryAccessPolicy; unsupported?: boolean; error?: string }> {
-    const sid = encodeURIComponent(sessionId.trim());
-    const clean = normalizeMemoryAccessPolicy(policy);
-    try {
-      const res = await this.request<{
-        memory_access?: unknown;
-        policy?: unknown;
-        mode?: unknown;
-      }>(`/v1/agent/sessions/${sid}/memory-policy`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(clean),
-      });
-      const raw = res?.memory_access ?? res?.policy ?? res;
-      return {
-        ok: true,
-        policy: normalizeMemoryAccessPolicy(raw),
-      };
-    } catch (err) {
-      if (err instanceof ApiRequestError && [404, 405, 501].includes(err.status)) {
-        return {
-          ok: false,
-          policy: clean,
-          unsupported: true,
-          error: err.message,
-        };
-      }
-      return {
-        ok: false,
-        policy: clean,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
+    return patchAgentMemoryPolicy(this.domainRequest, sessionId, policy);
   }
 
   /**
@@ -1998,13 +1637,7 @@ class ApiClient {
 
   /** Takes back a message the running agent has not picked up yet (POST /v1/agent/sessions/{id}/drop). */
   async dropAgentMessage(sessionId: string, steerIid: string): Promise<boolean> {
-    const res = await this.request<{ ok?: boolean }>(`/v1/agent/sessions/${encodeURIComponent(sessionId)}/drop`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ steer_iid: steerIid }),
-      silent: true,
-    });
-    return Boolean(res?.ok);
+    return postDropAgentMessage(this.domainRequest, sessionId, steerIid);
   }
 
   async streamSessionMessage(
@@ -2199,96 +1832,8 @@ class ApiClient {
     }
   }
 
-  private sanitizeHttpUrl(raw: unknown): string | undefined {
-    if (typeof raw !== 'string') return undefined;
-    const trimmed = raw.trim();
-    if (!trimmed) return undefined;
-    try {
-      const parsed = new URL(trimmed);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        return parsed.href;
-      }
-    } catch {
-      return undefined;
-    }
-    return undefined;
-  }
-
-  private normalizeMarketplaceApp(raw: Record<string, unknown>): ExtensionApp {
-    const appId = String(raw.app_id || raw.id || '').trim();
-    const displayName = String(raw.display_name || raw.title || raw.name || appId);
-    const shortDesc = String(raw.short_description || raw.description || '');
-    const longDesc = typeof raw.long_description === 'string' ? raw.long_description : undefined;
-    const isInstalled =
-      typeof raw.is_installed === 'boolean'
-        ? raw.is_installed
-        : typeof raw.installed === 'boolean'
-          ? raw.installed
-          : undefined;
-    const devName = String(raw.developer_name || raw.developer_nickname || raw.author || '');
-    const tools = Array.isArray(raw.tools)
-      ? raw.tools
-          .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
-          .map((t) => ({
-            name: String(t.name || '').trim(),
-            description: typeof t.description === 'string' ? t.description : undefined,
-            price: typeof t.price === 'number' && Number.isFinite(t.price) ? t.price : undefined,
-          }))
-          .filter((t) => t.name.length > 0)
-      : undefined;
-    return {
-      ...(raw as Partial<ExtensionApp>),
-      id: typeof raw.id === 'string' ? raw.id : appId,
-      app_id: appId,
-      display_name: displayName,
-      title: typeof raw.title === 'string' ? raw.title : displayName,
-      name: typeof raw.name === 'string' ? raw.name : displayName,
-      short_description: shortDesc,
-      description: typeof raw.description === 'string' ? raw.description : shortDesc,
-      long_description: longDesc,
-      category: String(raw.category || ''),
-      category_id: typeof raw.category_id === 'string' ? raw.category_id : undefined,
-      category_name: typeof raw.category_name === 'string' ? raw.category_name : undefined,
-      category_icon: typeof raw.category_icon === 'string' ? raw.category_icon : undefined,
-      category_group: typeof raw.category_group === 'string' ? raw.category_group : undefined,
-      website_url: this.sanitizeHttpUrl(raw.website_url),
-      support_url: this.sanitizeHttpUrl(raw.support_url),
-      git_url: this.sanitizeHttpUrl(raw.git_url),
-      pricing_model: String(raw.pricing_model || 'free'),
-      install_count: Number(raw.install_count ?? 0) || 0,
-      total_actions: Number(raw.total_actions ?? 0) || 0,
-      avg_rating: Number(raw.avg_rating ?? 0) || 0,
-      review_count: Number(raw.review_count ?? 0) || 0,
-      featured: Boolean(raw.featured),
-      tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
-      developer_id: String(raw.developer_id || ''),
-      developer_name: devName,
-      developer_nickname: typeof raw.developer_nickname === 'string' ? raw.developer_nickname : undefined,
-      tools,
-      tool_count: typeof raw.tool_count === 'number' ? raw.tool_count : tools?.length,
-      version: typeof raw.version === 'string' ? raw.version : undefined,
-      changelog: typeof raw.changelog === 'string' ? raw.changelog : undefined,
-      is_installed: isInstalled,
-      installed: isInstalled,
-      is_system: typeof raw.is_system === 'boolean' ? raw.is_system : undefined,
-      system: typeof raw.system === 'boolean' ? raw.system : undefined,
-      hidden: typeof raw.hidden === 'boolean' ? raw.hidden : undefined,
-      is_hidden: typeof raw.is_hidden === 'boolean' ? raw.is_hidden : undefined,
-      internal: typeof raw.internal === 'boolean' ? raw.internal : undefined,
-      is_internal: typeof raw.is_internal === 'boolean' ? raw.is_internal : undefined,
-      is_public: typeof raw.is_public === 'boolean' ? raw.is_public : undefined,
-      listed: typeof raw.listed === 'boolean' ? raw.listed : undefined,
-      published: typeof raw.published === 'boolean' ? raw.published : undefined,
-      visibility: typeof raw.visibility === 'string' ? raw.visibility : undefined,
-      status: typeof raw.status === 'string' ? raw.status : undefined,
-      created_at: String(raw.created_at || ''),
-    };
-  }
-
   getMarketplaceAppIconUrl(appId: string): string {
-    const cleanId = appId.trim();
-    if (!cleanId) return '';
-    return `${this.baseUrl}/v1/marketplace/apps/${encodeURIComponent(cleanId)}/icon`;
+    return buildMarketplaceAppIconUrl(this.baseUrl, appId);
   }
 
   async getMarketplaceAppsPage(params: {
@@ -2298,139 +1843,38 @@ class ApiClient {
     page?: number;
     per_page?: number;
   } = {}): Promise<MarketplaceListResponse> {
-    const qs = new URLSearchParams();
-    qs.set('sort', params.sort || 'installs');
-    qs.set('page', String(Math.max(1, params.page ?? 1)));
-    qs.set('per_page', String(Math.min(500, Math.max(1, params.per_page ?? 50))));
-    if (params.category && params.category !== 'all') {
-      qs.set('category', params.category);
-    }
-    if (params.search && params.search.trim()) {
-      qs.set('search', params.search.trim());
-    }
-
-    const data = await this.request<
-      | ExtensionApp[]
-      | {
-          apps?: Array<Record<string, unknown>>;
-          extensions?: Array<Record<string, unknown>>;
-          total?: number;
-          page?: number;
-          per_page?: number;
-          pages?: number;
-        }
-    >(`/v1/marketplace/apps?${qs.toString()}`);
-
-    const rawList = Array.isArray(data)
-      ? (data as unknown as Array<Record<string, unknown>>)
-      : (data.apps ?? data.extensions ?? []);
-    const apps = filterMarketplaceCatalogApps(
-      rawList.map((item) => this.normalizeMarketplaceApp(item))
-    );
-
-    const total = Array.isArray(data) ? apps.length : Number(data.total ?? apps.length) || apps.length;
-    const page = Array.isArray(data) ? 1 : Number(data.page ?? (params.page ?? 1)) || 1;
-    const perPage = Array.isArray(data) ? apps.length || 50 : Number(data.per_page ?? (params.per_page ?? 50)) || 50;
-    const pages = Array.isArray(data) ? 1 : Math.max(1, Number(data.pages ?? 1) || 1);
-
-    return { apps, total, page, per_page: perPage, pages };
+    return fetchMarketplaceAppsPage(this.domainRequest, params);
   }
 
   async getMarketplaceApps(options?: {
     sort?: 'installs' | 'actions' | 'rating' | 'newest' | 'name';
     onFirstPage?: (apps: ExtensionApp[], meta: { total: number; pages: number }) => void;
   }): Promise<ExtensionApp[]> {
-    const sort = options?.sort || 'installs';
-    const first = await this.getMarketplaceAppsPage({ sort, page: 1, per_page: 50 });
-    const seen = new Map<string, ExtensionApp>();
-    for (const app of first.apps as ExtensionApp[]) {
-      seen.set(app.app_id, app);
-    }
-    const firstMerged = Array.from(seen.values());
-    options?.onFirstPage?.(firstMerged, { total: first.total, pages: first.pages });
-
-    const maxPages = Math.min(first.pages, 20);
-    for (let page = 2; page <= maxPages; page++) {
-      const next = await this.getMarketplaceAppsPage({ sort, page, per_page: 50 });
-      for (const app of next.apps as ExtensionApp[]) {
-        if (!seen.has(app.app_id)) {
-          seen.set(app.app_id, app);
-        }
-      }
-      if (next.apps.length === 0) break;
-    }
-
-    return Array.from(seen.values());
+    return fetchMarketplaceApps(this.domainRequest, options);
   }
 
   async getMarketplaceCategories(lang = 'en', includeAll = true): Promise<MarketplaceCategoryCount[]> {
-    const qs = new URLSearchParams();
-    if (lang) qs.set('lang', lang);
-    if (includeAll) qs.set('all', 'true');
-    const data = await this.request<
-      | MarketplaceCategoryCount[]
-      | { categories?: MarketplaceCategoryCount[]; all_categories?: MarketplaceCategoryCount[] }
-    >(`/v1/marketplace/categories?${qs.toString()}`);
-    const list = Array.isArray(data)
-      ? data
-      : Array.isArray(data.categories)
-        ? data.categories
-        : Array.isArray(data.all_categories)
-          ? data.all_categories
-          : [];
-    return filterMarketplaceCategories(list);
+    return fetchMarketplaceCategories(this.domainRequest, lang, includeAll);
   }
 
   async getMarketplaceAppDetail(appId: string): Promise<ExtensionApp> {
-    const data = await this.request<Record<string, unknown>>(
-      `/v1/marketplace/apps/${encodeURIComponent(appId.trim())}`
-    );
-    return this.normalizeMarketplaceApp(data);
+    return fetchMarketplaceAppDetail(this.domainRequest, appId);
   }
 
   async getMarketplaceAppReviews(appId: string, limit = 20): Promise<MarketplaceReview[]> {
-    const data = await this.request<
-      MarketplaceReview[] | { reviews?: MarketplaceReview[]; items?: MarketplaceReview[] }
-    >(`/v1/marketplace/apps/${encodeURIComponent(appId.trim())}/reviews?limit=${Math.min(50, Math.max(1, limit))}`);
-    if (Array.isArray(data)) return data;
-    return data.reviews ?? data.items ?? [];
+    return fetchMarketplaceAppReviews(this.domainRequest, appId, limit);
   }
 
   async installExtension(appId: string): Promise<unknown> {
-    return this.request(`/v1/marketplace/apps/${encodeURIComponent(appId.trim())}/install`, {
-      method: 'POST',
-    });
+    return postInstallExtension(this.domainRequest, appId);
   }
 
   async uninstallExtension(appId: string): Promise<unknown> {
-    return this.request(`/v1/marketplace/apps/${encodeURIComponent(appId.trim())}/install`, {
-      method: 'DELETE',
-    });
+    return deleteUninstallExtension(this.domainRequest, appId);
   }
 
   async getInstalledExtensions(): Promise<ExtensionApp[]> {
-    const data = await this.request<
-      | Array<Record<string, unknown>>
-      | { apps?: Array<Record<string, unknown>>; extensions?: Array<Record<string, unknown>> }
-    >('/v1/me/extensions');
-    const rawList = Array.isArray(data) ? data : (data.extensions ?? data.apps ?? []);
-    const hiddenMetaIds = new Set(['marketplace', 'system', 'kernel', 'gateway', 'auth']);
-    return rawList
-      .map((item) => this.normalizeMarketplaceApp(item))
-      .filter((app) => {
-        if (!app.app_id) return false;
-        const id = app.app_id.toLowerCase();
-        if (hiddenMetaIds.has(id)) return false;
-        if (app.hidden === true || app.is_hidden === true) return false;
-        const rawRec = app as unknown as Record<string, unknown>;
-        const isOwner = rawRec.is_owner === true;
-        const isSystem =
-          app.is_system === true ||
-          app.system === true ||
-          (app.category || '').trim().toLowerCase() === 'system';
-        if (app.is_installed === false && !isOwner && !isSystem) return false;
-        return true;
-      });
+    return fetchInstalledExtensions(this.domainRequest);
   }
 
   async callExtension(
@@ -2440,28 +1884,15 @@ class ApiClient {
     userId?: string,
     opts?: { signal?: AbortSignal; silent?: boolean }
   ): Promise<unknown> {
-    let resolvedUserId = userId?.trim() || '';
-    if (!resolvedUserId) {
-      try {
-        const me = await this.getMe();
-        resolvedUserId = String(me.user_id || me.imperal_id || me.id || '').trim();
-      } catch {
-        // leave empty if unauthenticated
-      }
-    }
-    const payload: Record<string, unknown> = {
-      function: fnOrAction,
+    return postCallExtension(
+      this.domainRequest,
+      (meOpts) => this.getMe(meOpts),
+      appId,
+      fnOrAction,
       params,
-    };
-    if (resolvedUserId) {
-      payload.user_id = resolvedUserId;
-    }
-    return this.request(`/v1/extensions/${encodeURIComponent(appId)}/call`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-      signal: opts?.signal,
-      silent: opts?.silent,
-    });
+      userId,
+      opts
+    );
   }
 
   async callExtensionBatch(
@@ -2470,30 +1901,14 @@ class ApiClient {
     userId?: string,
     opts?: { signal?: AbortSignal; silent?: boolean }
   ): Promise<unknown> {
-    let resolvedUserId = userId?.trim() || '';
-    if (!resolvedUserId) {
-      try {
-        const me = await this.getMe();
-        resolvedUserId = String(me.user_id || me.imperal_id || me.id || '').trim();
-      } catch {
-        // leave empty if unauthenticated
-      }
-    }
-    const payload: Record<string, unknown> = {
-      calls: calls.map((c) => ({
-        function: c.function,
-        params: c.params ?? {},
-      })),
-    };
-    if (resolvedUserId) {
-      payload.user_id = resolvedUserId;
-    }
-    return this.request(`/v1/extensions/${encodeURIComponent(appId)}/batch`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-      signal: opts?.signal,
-      silent: opts?.silent,
-    });
+    return postCallExtensionBatch(
+      this.domainRequest,
+      (meOpts) => this.getMe(meOpts),
+      appId,
+      calls,
+      userId,
+      opts
+    );
   }
 
   /**
@@ -2507,134 +1922,40 @@ class ApiClient {
     userId?: string,
     opts?: { signal?: AbortSignal; silent?: boolean }
   ): Promise<{ frames: number }> {
-    const endLoading = opts?.silent ? () => {} : beginGlobalLoading();
-    try {
-      let resolvedUserId = userId?.trim() || '';
-      if (!resolvedUserId) {
-        try {
-          const me = await this.getMe({ silent: true });
-          resolvedUserId = String(me.user_id || me.imperal_id || me.id || '').trim();
-        } catch {
-          // leave empty if unauthenticated
-        }
-      }
-      const payload: Record<string, unknown> = {
-        calls: calls.map((c) => ({
-          function: c.function,
-          params: c.params ?? {},
-        })),
-      };
-      if (resolvedUserId) {
-        payload.user_id = resolvedUserId;
-      }
-      const url = `${this.baseUrl}/v1/extensions/${encodeURIComponent(appId)}/batch/stream`;
-      const response = await gatewayFetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/x-ndjson, application/json',
-        },
-        body: JSON.stringify(payload),
-        signal: composeTimeoutSignal(opts?.signal, DEFAULT_HTTP_TIMEOUT_MS),
-      });
-
-      if (!response.ok) {
-        let errDetail = `${response.status} ${response.statusText}`;
-        try {
-          const errJson = (await response.json()) as { detail?: unknown; message?: string; error?: string };
-          const d = errJson.detail ?? errJson.message ?? errJson.error;
-          if (typeof d === 'string' && d.trim()) errDetail = d.trim();
-        } catch {
-          // ignore non-json error body
-        }
-        throw new ApiRequestError(response.status, errDetail, `/v1/extensions/${encodeURIComponent(appId)}/batch/stream`);
-      }
-
-      let frames = 0;
-      const emitLines = (lines: string[]) => {
-        for (const rawLine of lines) {
-          const trimmed = rawLine.trim();
-          if (!trimmed) continue;
-          try {
-            const parsed = JSON.parse(trimmed) as unknown;
-            if (parsed && typeof parsed === 'object') {
-              frames += 1;
-              onFrame(parsed as Record<string, unknown>);
-            }
-          } catch {
-            // ignore non-JSON keepalive lines
-          }
-        }
-      };
-
-      const reader = response.body?.getReader?.();
-      if (reader) {
-        const decoder = new TextDecoder();
-        let carry = '';
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (opts?.signal?.aborted) {
-            void reader.cancel().catch(() => {});
-            break;
-          }
-          carry += decoder.decode(value, { stream: true });
-          const parts = carry.split(/\r?\n/);
-          carry = parts.pop() ?? '';
-          emitLines(parts);
-        }
-        carry += decoder.decode();
-        if (carry.trim()) {
-          emitLines([carry]);
-        }
-        return { frames };
-      }
-
-      const text = await response.text();
-      if (text.trim()) {
-        emitLines(text.split(/\r?\n/));
-      }
-      return { frames };
-    } finally {
-      endLoading();
-    }
+    return streamCallExtensionBatch(
+      {
+        baseUrl: this.baseUrl,
+        getMe: (meOpts) => this.getMe(meOpts),
+        composeTimeoutSignal,
+        createApiError: (status, detail, path) => new ApiRequestError(status, detail, path),
+        timeoutMs: DEFAULT_HTTP_TIMEOUT_MS,
+      },
+      appId,
+      calls,
+      onFrame,
+      userId,
+      opts
+    );
   }
 
   async toggleExtensionEnabled(appId: string, enabled: boolean): Promise<{ ok: boolean }> {
-    if (enabled) {
-      await this.request(`/v1/me/extensions/disable/${encodeURIComponent(appId)}`, {
-        method: 'DELETE',
-      });
-    } else {
-      await this.request('/v1/me/extensions/disable', {
-        method: 'POST',
-        body: JSON.stringify({ app_id: appId }),
-      });
-    }
-    return { ok: true };
+    return setExtensionEnabled(this.domainRequest, appId, enabled);
   }
 
   async listAutomations(): Promise<unknown> {
-    return this.request('/v1/automations');
+    return fetchAutomations(this.domainRequest);
   }
 
   async pauseAutomation(automationId: string): Promise<unknown> {
-    return this.request(`/v1/automations/${encodeURIComponent(automationId)}/pause`, {
-      method: 'POST',
-    });
+    return postPauseAutomation(this.domainRequest, automationId);
   }
 
   async resumeAutomation(automationId: string): Promise<unknown> {
-    return this.request(`/v1/automations/${encodeURIComponent(automationId)}/resume`, {
-      method: 'POST',
-    });
+    return postResumeAutomation(this.domainRequest, automationId);
   }
 
   async deleteAutomation(automationId: string): Promise<{ ok: boolean }> {
-    await this.request(`/v1/automations/${encodeURIComponent(automationId)}`, {
-      method: 'DELETE',
-    });
-    return { ok: true };
+    return removeAutomation(this.domainRequest, automationId);
   }
 
   async getMySettings(): Promise<Record<string, unknown>> {
@@ -2649,84 +1970,40 @@ class ApiClient {
   }
 
   async listVoices(): Promise<unknown> {
-    return this.request('/v1/voice/voices');
+    return fetchVoices(this.domainRequest);
   }
 
   async getVoiceReplyPref(): Promise<{ reply_mode: string; voice_reply_mode?: 'off' | 'always' | 'when_spoken' | string; voice?: string }> {
-    return this.request('/v1/voice/reply-pref');
+    return fetchVoiceReplyPref(this.domainRequest);
   }
 
   async setVoiceReplyPref(
     replyMode: string,
-    _voice?: string
+    voice?: string
   ): Promise<{ reply_mode: string; voice_reply_mode?: 'off' | 'always' | 'when_spoken' | string; voice?: string }> {
-    // Gateway PUT /v1/voice/reply-pref accepts on | off | always | when_spoken ("on" aliases "always").
-    const normalized = replyMode.trim().toLowerCase();
-    const gatewayMode =
-      normalized === 'off' || normalized === 'on' || normalized === 'always' || normalized === 'when_spoken'
-        ? normalized
-        : 'off';
-    return this.request('/v1/voice/reply-pref', {
-      method: 'PUT',
-      body: JSON.stringify({ mode: gatewayMode }),
-    });
+    return putVoiceReplyPref(this.domainRequest, replyMode, voice);
   }
 
   async transcribeAudio(
     blob: Blob,
     filename = 'voice.webm'
   ): Promise<{ text?: string; transcript?: string }> {
-    if (isTauriEnvironment()) {
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      let binary = '';
-      const chunkSize = 0x8000;
-      for (let i = 0; i < bytes.length; i += chunkSize) {
-        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-      }
-      return invokeCommand<{ text?: string; transcript?: string }>('voice_transcribe_audio', {
-        audio_base64: btoa(binary),
-        mime_type: blob.type || 'audio/webm',
-        filename,
-        gateway_url: this.baseUrl,
-      });
-    }
-    const form = new FormData();
-    form.append('audio', blob, filename);
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-      'X-Imperal-Surface': getClientSurface(),
-    };
-    const response = await gatewayFetch(`${this.baseUrl}/v1/voice/stt`, {
-      method: 'POST',
-      headers,
-      body: form,
-      signal: composeTimeoutSignal(undefined, VOICE_HTTP_TIMEOUT_MS),
-    });
-    if (!response.ok) {
-      const txt = await response.text().catch(() => '');
-      // the gateway's own words (413 audio_too_long / audio_too_large: "a recording is at most 10 min 0 s")
-      let said = '';
-      try {
-        const detail = (JSON.parse(txt) as { detail?: unknown })?.detail;
-        said = typeof detail === 'string' ? detail : String((detail as { message?: unknown })?.message ?? '');
-      } catch {
-        /* not JSON */
-      }
-      throw new ApiRequestError(response.status, said || txt || `HTTP ${response.status}`);
-    }
-    return (await response.json()) as { text?: string; transcript?: string };
+    return postTranscribeAudio(
+      {
+        baseUrl: this.baseUrl,
+        composeTimeoutSignal,
+        createApiError: (status, detail, path) => new ApiRequestError(status, detail, path),
+        voiceTimeoutMs: VOICE_HTTP_TIMEOUT_MS,
+      },
+      blob,
+      filename
+    );
   }
 
   /** How long one recording may be: the admin's setting on the gateway (owner 12-18: up to 10 min, on every
    * surface) - read, never written into the app. */
   async getVoiceLimits(): Promise<{ max_seconds: number; max_bytes: number }> {
-    const body = await this.request<{ max_seconds?: unknown; max_bytes?: unknown }>('/v1/voice/limits', {
-      silent: true,
-    });
-    const seconds = Number(body?.max_seconds);
-    const bytes = Number(body?.max_bytes);
-    if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('voice limits missing');
-    return { max_seconds: seconds, max_bytes: Number.isFinite(bytes) && bytes > 0 ? bytes : 0 };
+    return fetchVoiceLimits(this.domainRequest);
   }
 
   async speakText(params: {
@@ -2737,93 +2014,37 @@ class ApiClient {
     stream?: boolean;
     turn_id?: string;
   }): Promise<{ audio_blob: Blob; content_type: string }> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      'X-Imperal-Surface': getClientSurface(),
-    };
-
-    const isLive = params.mode === 'live';
-    const basePayload: Record<string, unknown> = {};
-    if (params.text !== undefined) basePayload.text = params.text;
-    if (params.message_id !== undefined) basePayload.message_id = params.message_id;
-    if (params.voice !== undefined) basePayload.voice = params.voice;
-
-    const livePayload: Record<string, unknown> = { ...basePayload };
-    if (isLive) {
-      livePayload.mode = 'live';
-      livePayload.stream = params.stream ?? true;
-      const tid = typeof params.turn_id === 'string' ? params.turn_id.trim() : '';
-      if (tid) livePayload.turn_id = tid;
-    }
-
-    const primaryUrl = isLive
-      ? `${this.baseUrl}/v1/voice/speak/live`
-      : `${this.baseUrl}/v1/voice/speak`;
-
-    let response = await gatewayFetch(primaryUrl, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(isLive ? livePayload : basePayload),
-      responseBase64: true,
-      signal: composeTimeoutSignal(undefined, VOICE_HTTP_TIMEOUT_MS),
-    });
-
-    if (isLive && (response.status === 404 || response.status === 405)) {
-      response = await gatewayFetch(`${this.baseUrl}/v1/voice/speak`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(basePayload),
-        responseBase64: true,
-        signal: composeTimeoutSignal(undefined, VOICE_HTTP_TIMEOUT_MS),
-      });
-    }
-
-    if (!response.ok) {
-      const txt = await response.text().catch(() => '');
-      throw new ApiRequestError(response.status, txt || `HTTP ${response.status}`);
-    }
-    const contentType = response.headers.get('content-type') || 'audio/mpeg';
-    const blob = await response.blob();
-    return { audio_blob: blob, content_type: contentType };
+    return postSpeakText(
+      {
+        baseUrl: this.baseUrl,
+        composeTimeoutSignal,
+        createApiError: (status, detail, path) => new ApiRequestError(status, detail, path),
+        voiceTimeoutMs: VOICE_HTTP_TIMEOUT_MS,
+      },
+      params
+    );
   }
 
   async getAgentsRoom(): Promise<unknown> {
-    return this.request('/v1/agents');
+    return fetchAgentsRoom(this.domainRequest);
   }
 
   async renameConversation(conversationId: string, title: string): Promise<unknown> {
-    return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ title }),
-    });
+    return patchRenameConversation(this.domainRequest, conversationId, title);
   }
 
   async updateConversation(
     conversationId: string,
     patch: { title?: string; pinned?: boolean; archived?: boolean; project_id?: string | null }
   ): Promise<unknown> {
-    const payload: Record<string, unknown> = {};
-    if (patch.title !== undefined) payload.title = patch.title;
-    if (patch.pinned !== undefined) payload.pinned = patch.pinned;
-    if (patch.archived !== undefined) payload.archived = patch.archived;
-    if (patch.project_id !== undefined) {
-      payload.project_id = patch.project_id === null ? '' : patch.project_id;
-    }
-    return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    });
+    return patchUpdateConversation(this.domainRequest, conversationId, patch);
   }
 
   async deleteConversation(
     conversationId: string,
     opts?: { force?: boolean }
   ): Promise<{ ok: boolean }> {
-    const qs = opts?.force ? '?force=true' : '';
-    await this.request(`/v1/conversations/${encodeURIComponent(conversationId)}${qs}`, {
-      method: 'DELETE',
-    });
-    return { ok: true };
+    return removeConversation(this.domainRequest, conversationId, opts);
   }
 
   async listChatProjects(opts?: {
@@ -2837,45 +2058,7 @@ class ApiClient {
     projects: Array<Record<string, unknown>>;
     error?: string | null;
   }> {
-    const qs = opts?.include_archived ? '?include_archived=true' : '?include_archived=false';
-    try {
-      const body = await this.request<Record<string, unknown>>(`/v1/chat/projects${qs}`, {
-        method: 'GET',
-        silent: opts?.silent,
-      });
-      const projects = Array.isArray(body?.projects)
-        ? (body.projects as Array<Record<string, unknown>>)
-        : Array.isArray(body)
-          ? (body as Array<Record<string, unknown>>)
-          : [];
-      return {
-        ok: true,
-        status: 200,
-        unsupported: false,
-        version: typeof body?.version === 'number' ? body.version : 1,
-        projects,
-        error: null,
-      };
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        return {
-          ok: false,
-          status: err.status,
-          unsupported: isDoorMissing(err),
-          version: 0,
-          projects: [],
-          error: err.detail,
-        };
-      }
-      return {
-        ok: false,
-        status: 0,
-        unsupported: false,
-        version: 0,
-        projects: [],
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
+    return fetchChatProjects(this.domainRequest, isDoorMissing, opts);
   }
 
   async createChatProject(input: {
@@ -2890,38 +2073,7 @@ class ApiClient {
     project: Record<string, unknown> | null;
     error?: string | null;
   }> {
-    const payload: Record<string, unknown> = { name: input.name.trim() };
-    if (input.description !== undefined) payload.description = input.description;
-    if (input.icon !== undefined) payload.icon = input.icon;
-    if (input.color !== undefined) payload.color = input.color;
-    try {
-      const body = await this.request<Record<string, unknown>>('/v1/chat/projects', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      const proj =
-        body && typeof body.project === 'object' && body.project !== null
-          ? (body.project as Record<string, unknown>)
-          : body;
-      return { ok: true, status: 201, unsupported: false, project: proj, error: null };
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        return {
-          ok: false,
-          status: err.status,
-          unsupported: isDoorMissing(err),
-          project: null,
-          error: err.detail,
-        };
-      }
-      return {
-        ok: false,
-        status: 0,
-        unsupported: false,
-        project: null,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
+    return postCreateChatProject(this.domainRequest, isDoorMissing, input);
   }
 
   async updateChatProject(
@@ -2940,37 +2092,7 @@ class ApiClient {
     project: Record<string, unknown> | null;
     error?: string | null;
   }> {
-    try {
-      const body = await this.request<Record<string, unknown>>(
-        `/v1/chat/projects/${encodeURIComponent(projectId)}`,
-        {
-          method: 'PATCH',
-          body: JSON.stringify(patch),
-        }
-      );
-      const proj =
-        body && typeof body.project === 'object' && body.project !== null
-          ? (body.project as Record<string, unknown>)
-          : body;
-      return { ok: true, status: 200, unsupported: false, project: proj, error: null };
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        return {
-          ok: false,
-          status: err.status,
-          unsupported: isDoorMissing(err),
-          project: null,
-          error: err.detail,
-        };
-      }
-      return {
-        ok: false,
-        status: 0,
-        unsupported: false,
-        project: null,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
+    return patchUpdateChatProject(this.domainRequest, isDoorMissing, projectId, patch);
   }
 
   async deleteChatProject(projectId: string): Promise<{
@@ -2981,42 +2103,7 @@ class ApiClient {
     unassigned_conversations: number;
     error?: string | null;
   }> {
-    try {
-      const body = await this.request<Record<string, unknown>>(
-        `/v1/chat/projects/${encodeURIComponent(projectId)}`,
-        {
-          method: 'DELETE',
-        }
-      );
-      return {
-        ok: Boolean(body?.ok ?? true),
-        status: 200,
-        unsupported: false,
-        deleted_id: typeof body?.deleted_id === 'string' ? body.deleted_id : projectId,
-        unassigned_conversations:
-          typeof body?.unassigned_conversations === 'number' ? body.unassigned_conversations : 0,
-        error: null,
-      };
-    } catch (err) {
-      if (err instanceof ApiRequestError) {
-        return {
-          ok: false,
-          status: err.status,
-          unsupported: isDoorMissing(err),
-          deleted_id: null,
-          unassigned_conversations: 0,
-          error: err.detail,
-        };
-      }
-      return {
-        ok: false,
-        status: 0,
-        unsupported: false,
-        deleted_id: null,
-        unassigned_conversations: 0,
-        error: err instanceof Error ? err.message : String(err),
-      };
-    }
+    return removeChatProject(this.domainRequest, isDoorMissing, projectId);
   }
 
   async getActiveTasks(opts?: { silent?: boolean }): Promise<
@@ -3033,55 +2120,6 @@ class ApiClient {
       project?: string;
     }>
   > {
-    const parseTasks = (raw: unknown) => {
-      const list: Array<Record<string, unknown>> = Array.isArray(raw)
-        ? (raw as Array<Record<string, unknown>>)
-        : raw && typeof raw === 'object'
-          ? (Array.isArray((raw as { tasks?: unknown }).tasks)
-              ? ((raw as { tasks: Array<Record<string, unknown>> }).tasks)
-              : Array.isArray((raw as { items?: unknown }).items)
-                ? ((raw as { items: Array<Record<string, unknown>> }).items)
-                : [])
-          : [];
-      return list
-        .map((item) => {
-          const id = String(item.id ?? item.task_id ?? item.workflow_id ?? '').trim();
-          if (!id) return null;
-          return {
-            id,
-            title: String(item.title ?? item.name ?? item.label ?? item.workflow_type ?? id).trim(),
-            status: String(item.status ?? item.state ?? 'running').toLowerCase(),
-            kind:
-              typeof item.origin === 'string'
-                ? item.origin
-                : typeof item.kind === 'string'
-                  ? item.kind
-                  : typeof item.type === 'string'
-                    ? item.type
-                    : undefined,
-            // whose it is (gateway unified task form, executor 12-13): the session and project by name
-            session_id: typeof item.session_id === 'string' ? item.session_id : undefined,
-            session_title: typeof item.session_title === 'string' ? item.session_title : undefined,
-            project:
-              typeof item.project_name === 'string' ? item.project_name : typeof item.project === 'string' ? item.project : undefined,
-            progress: typeof item.progress === 'number' ? item.progress : null,
-            started_at:
-              typeof item.started_at === 'string' || typeof item.started_at === 'number'
-                ? item.started_at
-                : typeof item.created_at === 'string' || typeof item.created_at === 'number'
-                  ? item.created_at
-                  : undefined,
-            detail:
-              typeof item.detail === 'string'
-                ? item.detail
-                : typeof item.message === 'string'
-                  ? item.message
-                  : undefined,
-          };
-        })
-        .filter((x): x is NonNullable<typeof x> => x !== null);
-    };
-
     if (this.isAdminRouteLatched('tasks/active') || !this.canCallAdminRoutes()) {
       return [];
     }
@@ -3091,7 +2129,7 @@ class ApiClient {
         method: 'GET',
         silent: opts?.silent,
       });
-      return parseTasks(raw);
+      return parseActiveTasksResponse(raw);
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 403) {
         this.latchAdminRouteForbidden('tasks/active');
@@ -3101,9 +2139,7 @@ class ApiClient {
   }
 
   async activateConversation(conversationId: string): Promise<unknown> {
-    return this.request(`/v1/conversations/${encodeURIComponent(conversationId)}/activate`, {
-      method: 'POST',
-    });
+    return postActivateConversation(this.domainRequest, conversationId);
   }
 
   async getOrchestraRooms(): Promise<{
@@ -3114,43 +2150,11 @@ class ApiClient {
     detail?: unknown;
     error?: string | null;
   }> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    const response = await gatewayFetch(`${this.baseUrl}/v1/agents/rooms`, {
-      method: 'GET',
-      headers,
-      signal: composeTimeoutSignal(undefined, DEFAULT_HTTP_TIMEOUT_MS),
+    return fetchOrchestraRooms({
+      baseUrl: this.baseUrl,
+      composeTimeoutSignal,
+      timeoutMs: DEFAULT_HTTP_TIMEOUT_MS,
     });
-    const status = response.status;
-    let body: Record<string, unknown> = {};
-    try {
-      body = (await response.json()) as Record<string, unknown>;
-    } catch {
-      body = {};
-    }
-    if (response.ok) {
-      return {
-        status,
-        ok: Boolean(body.ok ?? true),
-        version: Number(body.version ?? 0) || 0,
-        rooms: Array.isArray(body.rooms) ? (body.rooms as Array<Record<string, unknown>>) : [],
-        detail: body.detail,
-        error: null,
-      };
-    }
-    const detail = body.detail;
-    const error =
-      typeof detail === 'string' && detail.trim()
-        ? detail.trim()
-        : detail && typeof detail === 'object' && typeof (detail as Record<string, unknown>).message === 'string'
-          ? String((detail as Record<string, unknown>).message)
-          : typeof body.error === 'string' && body.error.trim()
-            ? body.error.trim()
-            : status === 502
-              ? 'kernel did not respond (502)'
-              : status === 403
-                ? "a role is given with the user's own sign-in only (403)"
-                : `HTTP ${status}`;
-    return { status, ok: false, version: 0, rooms: [], detail, error };
   }
 
   async getOrchestraSessionRooms(sessionId: string): Promise<{
@@ -3161,50 +2165,14 @@ class ApiClient {
     detail?: unknown;
     error?: string | null;
   }> {
-    const sid = (sessionId || '').trim();
-    if (!sid) {
-      return { status: 200, ok: true, version: 0, in: [], error: null };
-    }
-    const headers: Record<string, string> = { Accept: 'application/json' };
-    const response = await gatewayFetch(
-      `${this.baseUrl}/v1/agents/rooms/of/${encodeURIComponent(sid)}`,
+    return fetchOrchestraSessionRooms(
       {
-        method: 'GET',
-        headers,
-        signal: composeTimeoutSignal(undefined, DEFAULT_HTTP_TIMEOUT_MS),
-      }
+        baseUrl: this.baseUrl,
+        composeTimeoutSignal,
+        timeoutMs: DEFAULT_HTTP_TIMEOUT_MS,
+      },
+      sessionId
     );
-    const status = response.status;
-    let body: Record<string, unknown> = {};
-    try {
-      body = (await response.json()) as Record<string, unknown>;
-    } catch {
-      body = {};
-    }
-    if (response.ok) {
-      return {
-        status,
-        ok: Boolean(body.ok ?? true),
-        version: Number(body.version ?? 0) || 0,
-        in: Array.isArray(body.in) ? (body.in as Array<Record<string, unknown>>) : [],
-        detail: body.detail,
-        error: null,
-      };
-    }
-    const detail = body.detail;
-    const error =
-      typeof detail === 'string' && detail.trim()
-        ? detail.trim()
-        : detail && typeof detail === 'object' && typeof (detail as Record<string, unknown>).message === 'string'
-          ? String((detail as Record<string, unknown>).message)
-          : typeof body.error === 'string' && body.error.trim()
-            ? body.error.trim()
-            : status === 502
-              ? 'kernel did not respond (502)'
-              : status === 403
-                ? "a role is given with the user's own sign-in only (403)"
-                : `HTTP ${status}`;
-    return { status, ok: false, version: 0, in: [], detail, error };
   }
 
   async actOrchestraRoom(params: {
@@ -3226,82 +2194,14 @@ class ApiClient {
     detail?: unknown;
     error?: string | null;
   }> {
-    const body: Record<string, unknown> = {
-      op: params.op,
-      room: params.room,
-      version: Math.trunc(params.version),
-    };
-    if (params.name !== undefined) body.name = params.name;
-    if (params.goal !== undefined) body.goal = params.goal;
-    if (params.board !== undefined) body.board = params.board;
-    if (params.session !== undefined) body.session = params.session;
-    if (params.role !== undefined) body.role = params.role;
-    if (params.order !== undefined) body.order = params.order;
-
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    };
-    const response = await gatewayFetch(`${this.baseUrl}/v1/agents/rooms/act`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: composeTimeoutSignal(undefined, DEFAULT_HTTP_TIMEOUT_MS),
-    });
-    const status = response.status;
-    let respBody: Record<string, unknown> = {};
-    try {
-      respBody = (await response.json()) as Record<string, unknown>;
-    } catch {
-      respBody = {};
-    }
-    const detail = respBody.detail;
-    const detailObj = detail && typeof detail === 'object' ? (detail as Record<string, unknown>) : null;
-    if (response.ok) {
-      return {
-        status,
-        ok: Boolean(respBody.ok ?? true),
-        version: Number(respBody.version ?? 0) || 0,
-        rooms: Array.isArray(respBody.rooms)
-          ? (respBody.rooms as Array<Record<string, unknown>>)
-          : [],
-        conflict: false,
-        detail,
-        error: null,
-      };
-    }
-    const conflict = status === 409 || Boolean(detailObj?.conflict);
-    const conflictVersion = Number(detailObj?.version ?? respBody.version ?? 0) || 0;
-    const conflictRooms = Array.isArray(detailObj?.rooms)
-      ? (detailObj!.rooms as Array<Record<string, unknown>>)
-      : Array.isArray(respBody.rooms)
-        ? (respBody.rooms as Array<Record<string, unknown>>)
-        : [];
-    const error =
-      typeof detail === 'string' && detail.trim()
-        ? detail.trim()
-        : detailObj && typeof detailObj.message === 'string' && detailObj.message.trim()
-          ? detailObj.message.trim()
-          : detailObj && typeof detailObj.error === 'string' && detailObj.error.trim()
-            ? detailObj.error.trim()
-            : typeof respBody.error === 'string' && respBody.error.trim()
-              ? respBody.error.trim()
-              : status === 409
-                ? 'version conflict (409)'
-                : status === 502
-                  ? 'kernel did not respond (502)'
-                  : status === 403
-                    ? "a role is given with the user's own sign-in only (403)"
-                    : `HTTP ${status}`;
-    return {
-      status,
-      ok: false,
-      version: conflictVersion,
-      rooms: conflictRooms,
-      conflict,
-      detail,
-      error,
-    };
+    return postActOrchestraRoom(
+      {
+        baseUrl: this.baseUrl,
+        composeTimeoutSignal,
+        timeoutMs: DEFAULT_HTTP_TIMEOUT_MS,
+      },
+      params
+    );
   }
 
   async saveCredentialsLocally(

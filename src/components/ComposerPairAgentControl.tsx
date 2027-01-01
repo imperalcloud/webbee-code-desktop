@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { PortalPopover } from './PortalPopover';
 import { tx, currentLocale } from '../lib/i18n';
+import { getKvSync, setKvSync } from '../lib/kvState';
 
 export interface PairableAgentOption {
   id: string;
@@ -65,26 +66,17 @@ const EXTRA_PAIR_AGENTS: readonly PairableAgentOption[] = [
 type VoiceFieldKey = 'task' | 'primary' | 'paired';
 
 function loadTandemsMap(): Record<string, ChatTandemConfig> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object'
-      ? (parsed as Record<string, ChatTandemConfig>)
-      : {};
-  } catch {
-    return {};
-  }
+  return (
+    getKvSync<Record<string, ChatTandemConfig>>(STORAGE_KEY, [STORAGE_KEY], (raw) =>
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, ChatTandemConfig>)
+        : null
+    ) ?? {}
+  );
 }
 
 function saveTandemsMap(map: Record<string, ChatTandemConfig>): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // ignore storage quota errors
-  }
+  setKvSync(STORAGE_KEY, map, [STORAGE_KEY]);
 }
 
 export function useChatTandem(chatKey: string) {

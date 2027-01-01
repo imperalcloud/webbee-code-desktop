@@ -13,10 +13,10 @@
 
 import { isTauriEnvironment } from './bridge';
 import {
-  deleteKvKey,
+  deleteKvSync,
+  getKvSync,
   loadOrMigrateKvJson,
-  scrubLegacyLocalStorageKeys,
-  writeKvJson,
+  setKvSync,
 } from './kvState';
 
 export interface PersistedDraftAttachment {
@@ -72,15 +72,8 @@ function storageKey(owner = activeOwner): string {
   return `${STORAGE_PREFIX}${owner}`;
 }
 
-function getStorage(): Storage | null {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage;
-    }
-  } catch {
-    // ignore storage access errors
-  }
-  return null;
+function kvDraftsKey(owner = activeOwner): string {
+  return owner === 'anon' ? KV_DRAFTS_KEY : `${KV_DRAFTS_KEY}:${owner}`;
 }
 
 function notify(): void {
@@ -206,14 +199,22 @@ function ensureHydrated(): void {
   loadedOwner = activeOwner;
   memoryDrafts.clear();
 
-  const ls = getStorage();
-  if (!ls) return;
-  try {
-    const raw = ls.getItem(storageKey(activeOwner));
-    if (!raw) return;
-    mergeDraftRecordsFromObject(JSON.parse(raw) as unknown);
-  } catch {
-    // ignore corrupted storage
+  const scoped = getKvSync<Record<string, unknown>>(
+    kvDraftsKey(activeOwner),
+    [storageKey(activeOwner)],
+    (raw) => (raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null)
+  );
+  if (scoped) {
+    mergeDraftRecordsFromObject(scoped);
+    return;
+  }
+  if (activeOwner !== 'anon') {
+    const legacyKv = getKvSync<Record<string, unknown>>(KV_DRAFTS_KEY, [], (raw) =>
+      raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null
+    );
+    if (legacyKv) {
+      mergeDraftRecordsFromObject(legacyKv);
+    }
   }
 }
 
@@ -249,31 +250,15 @@ function buildSerializableDraftPayload(): Record<
 function flushToStorage(): void {
   const payload = buildSerializableDraftPayload();
   const isEmpty = Object.keys(payload).length === 0;
+  const legacyKeys = [storageKey(activeOwner)];
 
-  if (activeOwner !== 'anon') {
-    if (isEmpty) {
-      void deleteKvKey(KV_DRAFTS_KEY).catch(() => {});
-    } else {
-      void writeKvJson(KV_DRAFTS_KEY, payload).catch(() => {});
+  if (isEmpty) {
+    deleteKvSync(kvDraftsKey(activeOwner), legacyKeys);
+    if (activeOwner !== 'anon') {
+      deleteKvSync(KV_DRAFTS_KEY);
     }
-  }
-
-  // Zero-Trust: in Tauri Desktop runtime, business data lives strictly in per-user SQLite kv_state, never localStorage.
-  if (isTauriEnvironment()) {
-    scrubLegacyLocalStorageKeys([storageKey(activeOwner)]);
-    return;
-  }
-
-  const ls = getStorage();
-  if (!ls) return;
-  try {
-    if (isEmpty) {
-      ls.removeItem(storageKey(activeOwner));
-    } else {
-      ls.setItem(storageKey(activeOwner), JSON.stringify(payload));
-    }
-  } catch {
-    // ignore quota errors
+  } else {
+    setKvSync(kvDraftsKey(activeOwner), payload, legacyKeys);
   }
 }
 
@@ -284,9 +269,11 @@ export async function hydrateChatDraftsFromKvState(): Promise<number> {
   if (activeOwner === 'anon') return 0;
   const ownerAtStart = activeOwner;
   try {
-    const data = await loadOrMigrateKvJson<Record<string, unknown>>(KV_DRAFTS_KEY, [
-      storageKey(ownerAtStart),
-    ]);
+    const data =
+      (await loadOrMigrateKvJson<Record<string, unknown>>(kvDraftsKey(ownerAtStart), [
+        storageKey(ownerAtStart),
+      ])) ??
+      (await loadOrMigrateKvJson<Record<string, unknown>>(KV_DRAFTS_KEY, []));
     if (activeOwner !== ownerAtStart || !data) return 0;
     const merged = mergeDraftRecordsFromObject(data, { keepNewerInMemory: true });
     if (merged > 0) {
@@ -401,12 +388,7 @@ export function clearAllChatDrafts(): void {
   ensureHydrated();
   if (memoryDrafts.size === 0) return;
   memoryDrafts.clear();
-  const ls = getStorage();
-  try {
-    ls?.removeItem(storageKey(activeOwner));
-  } catch {
-    // ignore
-  }
+  deleteKvSync(kvDraftsKey(activeOwner), [storageKey(activeOwner)]);
   notify();
 }
 

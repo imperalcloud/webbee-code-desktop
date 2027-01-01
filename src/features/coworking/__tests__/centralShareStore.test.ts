@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { getKvStringSync, resetKvStateCache } from '../../../lib/kvState';
+import { resetLocalDbMemoryStores } from '../../../lib/localDb';
 import {
   CENTRAL_SHARES_MIGRATED_V1_KEY,
   computeShareSummaryForResource,
@@ -31,6 +33,8 @@ function makeMemoryStorage() {
 
 describe('centralShareStore — Cloud Granular Share & Coworking Contract v1', () => {
   beforeEach(() => {
+    resetKvStateCache();
+    resetLocalDbMemoryStores();
     const ls = makeMemoryStorage();
     (globalThis as unknown as { window?: { localStorage: ReturnType<typeof makeMemoryStorage> } }).window = {
       localStorage: ls,
@@ -161,7 +165,8 @@ describe('centralShareStore — Cloud Granular Share & Coworking Contract v1', (
     expect(res.migratedCount).toBe(1);
     expect(createShare).toHaveBeenCalledTimes(1);
     expect(res.shares.map((s) => s.id)).toEqual(['shr_cloud_existing', 'shr_cloud_migrated']);
-    expect(window.localStorage.getItem(CENTRAL_SHARES_MIGRATED_V1_KEY)).toBe('1');
+    expect(getKvStringSync(CENTRAL_SHARES_MIGRATED_V1_KEY)).toBe('1');
+    expect(window.localStorage.getItem(CENTRAL_SHARES_MIGRATED_V1_KEY)).toBeNull();
     expect(loadLocalShares().map((s) => s.id)).toEqual(['shr_cloud_existing', 'shr_cloud_migrated']);
   });
 
@@ -359,6 +364,7 @@ describe('centralShareStore — Cloud Granular Share & Coworking Contract v1', (
     expect(res.mode).toBe('cloud');
     expect(res.migratedCount).toBe(0);
     expect(createShare).not.toHaveBeenCalled();
-    expect(window.localStorage.getItem(CENTRAL_SHARES_MIGRATED_V1_KEY)).toBe('1');
+    expect(getKvStringSync(CENTRAL_SHARES_MIGRATED_V1_KEY)).toBe('1');
+    expect(window.localStorage.getItem(CENTRAL_SHARES_MIGRATED_V1_KEY)).toBeNull();
   });
 });

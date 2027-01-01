@@ -15,6 +15,7 @@
  */
 
 import { isDraftConversationId } from './localDb';
+import { deleteKvSync, getKvSync, setKvSync } from './kvState';
 import { isNetworkFailure } from './outbox';
 import { isHttpForbiddenError, isHttpNotFoundError } from './scopedDeletion';
 import type { CreateRoutineRequest } from './projectRoutines';
@@ -156,21 +157,11 @@ interface TombstoneRecord {
   recordedAt: number;
 }
 const recentlyDeletedTombstones = new Map<string, Map<string, TombstoneRecord>>();
-let tombstonesStorageRef: Storage | null = null;
 let tombstonesHydrated = false;
 let crossWindowChannel: BroadcastChannel | null = null;
 
 function tombstoneKey(owner: string, entity: TombstoneEntity): string {
   return `${owner}::${entity}`;
-}
-
-function getLocalStorageSafe(): Storage | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    return window.localStorage ?? null;
-  } catch {
-    return null;
-  }
 }
 
 function ensureCrossWindowChannel(): BroadcastChannel | null {
@@ -199,60 +190,52 @@ function broadcastCrossWindowSync(reason: 'queue' | 'tombstones' | 'clear'): voi
 }
 
 function hydrateTombstonesFromStorage(force = false): void {
-  const storage = getLocalStorageSafe();
-  if (!force && tombstonesHydrated && tombstonesStorageRef === storage) {
+  if (!force && tombstonesHydrated) {
     return;
   }
-  tombstonesStorageRef = storage;
   tombstonesHydrated = true;
   recentlyDeletedTombstones.clear();
-  if (!storage) return;
-  try {
-    const raw = storage.getItem(TOMBSTONES_STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-    const now = Date.now();
-    for (const [key, rawBucket] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!rawBucket || typeof rawBucket !== 'object' || Array.isArray(rawBucket)) continue;
-      const bucket = new Map<string, TombstoneRecord>();
-      for (const [id, val] of Object.entries(rawBucket as Record<string, unknown>)) {
-        const cleanId = id.trim();
-        if (!cleanId) continue;
-        let expiresAt = 0;
-        let recordedAt = now;
-        if (typeof val === 'number' && Number.isFinite(val)) {
-          expiresAt = val;
-          recordedAt = Math.max(0, val - POST_DELETE_TOMBSTONE_TTL_MS);
-        } else if (val && typeof val === 'object' && !Array.isArray(val)) {
-          const rec = val as Record<string, unknown>;
-          if (typeof rec.expiresAt === 'number' && Number.isFinite(rec.expiresAt)) {
-            expiresAt = rec.expiresAt;
-          }
-          if (typeof rec.recordedAt === 'number' && Number.isFinite(rec.recordedAt)) {
-            recordedAt = rec.recordedAt;
-          } else {
-            recordedAt = Math.max(0, expiresAt - POST_DELETE_TOMBSTONE_TTL_MS);
-          }
+  const parsed = getKvSync<Record<string, unknown>>(
+    TOMBSTONES_STORAGE_KEY,
+    [TOMBSTONES_STORAGE_KEY],
+    (raw) => (raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null)
+  );
+  if (!parsed) return;
+  const now = Date.now();
+  for (const [key, rawBucket] of Object.entries(parsed)) {
+    if (!rawBucket || typeof rawBucket !== 'object' || Array.isArray(rawBucket)) continue;
+    const bucket = new Map<string, TombstoneRecord>();
+    for (const [id, val] of Object.entries(rawBucket as Record<string, unknown>)) {
+      const cleanId = id.trim();
+      if (!cleanId) continue;
+      let expiresAt = 0;
+      let recordedAt = now;
+      if (typeof val === 'number' && Number.isFinite(val)) {
+        expiresAt = val;
+        recordedAt = Math.max(0, val - POST_DELETE_TOMBSTONE_TTL_MS);
+      } else if (val && typeof val === 'object' && !Array.isArray(val)) {
+        const rec = val as Record<string, unknown>;
+        if (typeof rec.expiresAt === 'number' && Number.isFinite(rec.expiresAt)) {
+          expiresAt = rec.expiresAt;
         }
-        if (expiresAt > now) {
-          bucket.set(cleanId, { expiresAt, recordedAt });
+        if (typeof rec.recordedAt === 'number' && Number.isFinite(rec.recordedAt)) {
+          recordedAt = rec.recordedAt;
+        } else {
+          recordedAt = Math.max(0, expiresAt - POST_DELETE_TOMBSTONE_TTL_MS);
         }
       }
-      if (bucket.size > 0) {
-        recentlyDeletedTombstones.set(key, bucket);
+      if (expiresAt > now) {
+        bucket.set(cleanId, { expiresAt, recordedAt });
       }
     }
-  } catch {
-    // ignore corrupt storage
+    if (bucket.size > 0) {
+      recentlyDeletedTombstones.set(key, bucket);
+    }
   }
 }
 
 function persistTombstonesToStorage(): void {
-  const storage = getLocalStorageSafe();
-  tombstonesStorageRef = storage;
   tombstonesHydrated = true;
-  if (!storage) return;
   const now = Date.now();
   const serialized: Record<string, Record<string, TombstoneRecord>> = {};
   let totalKeys = 0;
@@ -280,19 +263,10 @@ function persistTombstonesToStorage(): void {
       recentlyDeletedTombstones.delete(key);
     }
   }
-  try {
-    if (totalKeys === 0) {
-      storage.removeItem(TOMBSTONES_STORAGE_KEY);
-    } else {
-      storage.setItem(TOMBSTONES_STORAGE_KEY, JSON.stringify(serialized));
-    }
-  } catch {
-    // QuotaExceededError fallback: keep authoritative tombstones in memory
-    try {
-      storage.removeItem(TOMBSTONES_STORAGE_KEY);
-    } catch {
-      // ignore
-    }
+  if (totalKeys === 0) {
+    deleteKvSync(TOMBSTONES_STORAGE_KEY, [TOMBSTONES_STORAGE_KEY]);
+  } else {
+    setKvSync(TOMBSTONES_STORAGE_KEY, serialized, [TOMBSTONES_STORAGE_KEY]);
   }
 }
 
@@ -475,11 +449,10 @@ function clearTombstonesForOwner(owner: string | null): void {
   broadcastCrossWindowSync('clear');
 }
 
-// Authoritative in-memory mirror of the mutation queue (synced per window.localStorage instance).
-// Prevents WebKit QuotaExceededError (e.g. when localStorage hits 5 MB) from silently failing
-// removeEntryById() and causing completed `conv_create` entries to replay every 15 seconds forever.
+// Authoritative in-memory mirror of the mutation queue (persisted in per-user SQLite kv_state).
+// Prevents WebKit 5 MB localStorage QuotaExceededError from ever failing removeEntryById()
+// and causing completed `conv_create` entries to replay.
 let memoryQueue: LocalMutationEntry[] | null = null;
-let memoryQueueStorageRef: Storage | null = null;
 
 const changeListeners = new Set<() => void>();
 const promotionListeners = new Set<(event: LocalMutationIdPromotion) => void>();
@@ -568,47 +541,33 @@ function notifyRejection(ev: LocalMutationRejection): void {
 }
 
 function readAllRaw(): LocalMutationEntry[] {
-  const storage = typeof window !== 'undefined' ? window.localStorage ?? null : null;
-  if (memoryQueue !== null && memoryQueueStorageRef === storage) {
+  if (memoryQueue !== null) {
     const now = Date.now();
     return memoryQueue.filter((e) => now - Date.parse(e.createdAt || '') < MAX_AGE_MS);
   }
-  memoryQueueStorageRef = storage;
-  if (!storage) {
+  const parsed = getKvSync<unknown[]>(STORAGE_KEY, [STORAGE_KEY], (raw) =>
+    Array.isArray(raw) ? raw : null
+  );
+  if (!parsed) {
     memoryQueue = [];
     return [];
   }
-  try {
-    const raw = storage.getItem(STORAGE_KEY);
-    if (!raw) {
-      memoryQueue = [];
-      return [];
-    }
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      memoryQueue = [];
-      return [];
-    }
-    const now = Date.now();
-    const valid = parsed.filter(
-      (e): e is LocalMutationEntry =>
-        Boolean(
-          e &&
-            typeof e === 'object' &&
-            typeof e.id === 'string' &&
-            typeof e.owner === 'string' &&
-            e.payload &&
-            typeof e.payload === 'object' &&
-            typeof e.payload.kind === 'string' &&
-            now - Date.parse(e.createdAt || '') < MAX_AGE_MS
-        )
-    );
-    memoryQueue = valid;
-    return valid;
-  } catch {
-    memoryQueue = [];
-    return [];
-  }
+  const now = Date.now();
+  const valid = parsed.filter(
+    (e): e is LocalMutationEntry =>
+      Boolean(
+        e &&
+          typeof e === 'object' &&
+          typeof (e as LocalMutationEntry).id === 'string' &&
+          typeof (e as LocalMutationEntry).owner === 'string' &&
+          (e as LocalMutationEntry).payload &&
+          typeof (e as LocalMutationEntry).payload === 'object' &&
+          typeof (e as LocalMutationEntry).payload.kind === 'string' &&
+          now - Date.parse((e as LocalMutationEntry).createdAt || '') < MAX_AGE_MS
+      )
+  );
+  memoryQueue = valid;
+  return valid;
 }
 
 function readOwn(): LocalMutationEntry[] {
@@ -618,26 +577,11 @@ function readOwn(): LocalMutationEntry[] {
 
 function writeAll(entries: LocalMutationEntry[]): void {
   const bounded = entries.slice(-MAX_ENTRIES);
-  const storage = typeof window !== 'undefined' ? window.localStorage ?? null : null;
-  memoryQueueStorageRef = storage;
   memoryQueue = bounded;
-  if (storage) {
-    try {
-      if (bounded.length === 0) {
-        // Removing the key never hits QuotaExceededError and guarantees no stale conv_create survives restart
-        storage.removeItem(STORAGE_KEY);
-      } else {
-        storage.setItem(STORAGE_KEY, JSON.stringify(bounded));
-      }
-    } catch {
-      // Storage quota exceeded (e.g. WebKit 5 MB cap): remove stale persisted queue so completed
-      // conv_create entries can NEVER replay on next tick or restart; authoritative queue stays in memory.
-      try {
-        storage.removeItem(STORAGE_KEY);
-      } catch {
-        // ignore
-      }
-    }
+  if (bounded.length === 0) {
+    deleteKvSync(STORAGE_KEY, [STORAGE_KEY]);
+  } else {
+    setKvSync(STORAGE_KEY, bounded, [STORAGE_KEY]);
   }
   notifyChange();
   broadcastCrossWindowSync('queue');

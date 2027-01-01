@@ -5,6 +5,7 @@
  */
 import { useEffect, useState } from 'react';
 import { isTauriEnvironment } from './bridge';
+import { getKvSync, setKvSync } from './kvState';
 import { localDb, type LocalOutboxEntry } from './localDb';
 
 export interface OutboxEntry {
@@ -35,23 +36,19 @@ export function setOutboxOwner(id: string | null) {
 }
 
 function readAll(): OutboxEntry[] {
-  try {
-    const raw = typeof window !== 'undefined' ? window.localStorage.getItem(KEY) : null;
-    const list = raw ? (JSON.parse(raw) as OutboxEntry[]) : [];
-    const now = Date.now();
-    return Array.isArray(list)
-      ? list.filter(
-          (e) =>
-            e &&
-            typeof e.key === 'string' &&
-            typeof e.convId === 'string' &&
-            typeof e.owner === 'string' &&
-            now - Date.parse(e.created_at || '') < MAX_AGE_MS
-        )
-      : [];
-  } catch {
-    return [];
-  }
+  const list = getKvSync<OutboxEntry[]>(KEY, [KEY], (raw) =>
+    Array.isArray(raw) ? (raw as OutboxEntry[]) : null
+  );
+  if (!list) return [];
+  const now = Date.now();
+  return list.filter(
+    (e) =>
+      e &&
+      typeof e.key === 'string' &&
+      typeof e.convId === 'string' &&
+      typeof e.owner === 'string' &&
+      now - Date.parse(e.created_at || '') < MAX_AGE_MS
+  );
 }
 
 function read(): OutboxEntry[] {
@@ -64,11 +61,7 @@ function writeOwn(list: OutboxEntry[]) {
 }
 
 function write(list: OutboxEntry[]) {
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(list.slice(-MAX)));
-  } catch {
-    // storage full: the entry stays in memory for this run only
-  }
+  setKvSync(KEY, list.slice(-MAX), [KEY]);
   listeners.forEach((l) => l());
 }
 

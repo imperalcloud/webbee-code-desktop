@@ -12,6 +12,7 @@
 
 import { DEFAULT_PANEL_URL } from './imperalConfig';
 import { invokeCommand, isTauriEnvironment, listenEvent } from './bridge';
+import { deleteKvSync, getKvStringSync, setKvStringSync } from './kvState';
 
 export type DesktopBrowserViewport = 'fit' | 'mobile' | 'tablet' | 'desktop';
 
@@ -225,51 +226,34 @@ export function resolveBrowserViewportWidth(viewport: DesktopBrowserViewport): n
 }
 
 function readStoredInitialUrl(): string {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const saved = normalizeBrowserUrl(window.localStorage.getItem(DESKTOP_BROWSER_STORAGE_KEY));
-      if (saved) return saved;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return '';
+  const saved = normalizeBrowserUrl(
+    getKvStringSync(DESKTOP_BROWSER_STORAGE_KEY, [DESKTOP_BROWSER_STORAGE_KEY])
+  );
+  return saved || '';
 }
 
 function persistUrl(url: string): void {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      if (url) {
-        window.localStorage.setItem(DESKTOP_BROWSER_STORAGE_KEY, url);
-      } else {
-        window.localStorage.removeItem(DESKTOP_BROWSER_STORAGE_KEY);
-      }
-    }
-  } catch {
-    // ignore storage errors
+  if (url) {
+    setKvStringSync(DESKTOP_BROWSER_STORAGE_KEY, url, [DESKTOP_BROWSER_STORAGE_KEY]);
+  } else {
+    deleteKvSync(DESKTOP_BROWSER_STORAGE_KEY, [DESKTOP_BROWSER_STORAGE_KEY]);
   }
 }
 
 function readStoredSidebarWidth(): number {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const raw = Number(window.localStorage.getItem(DESKTOP_BROWSER_WIDTH_STORAGE_KEY));
-      if (Number.isFinite(raw) && raw > 0) return clampBrowserSidebarWidth(raw);
-    }
-  } catch {
-    // ignore storage errors
-  }
+  const raw = Number(
+    getKvStringSync(DESKTOP_BROWSER_WIDTH_STORAGE_KEY, [DESKTOP_BROWSER_WIDTH_STORAGE_KEY])
+  );
+  if (Number.isFinite(raw) && raw > 0) return clampBrowserSidebarWidth(raw);
   return DEFAULT_BROWSER_SIDEBAR_WIDTH;
 }
 
 function persistSidebarWidth(width: number): void {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(DESKTOP_BROWSER_WIDTH_STORAGE_KEY, String(clampBrowserSidebarWidth(width)));
-    }
-  } catch {
-    // ignore storage errors
-  }
+  setKvStringSync(
+    DESKTOP_BROWSER_WIDTH_STORAGE_KEY,
+    String(clampBrowserSidebarWidth(width)),
+    [DESKTOP_BROWSER_WIDTH_STORAGE_KEY]
+  );
 }
 
 function createInitialState(): DesktopBrowserState {

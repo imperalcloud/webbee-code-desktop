@@ -45,6 +45,7 @@ import {
 } from './sessionMetrics';
 import { resetOrchestraRoomsCache } from './orchestraRooms';
 import { clearExtPanelCache, setExtPanelCacheOwner } from './extPanelCache';
+import { hydrateKvStateFromLocalDb, resetKvStateCache } from './kvState';
 
 export type HydratedConversation = ReturnType<typeof localConversationToUi>;
 
@@ -518,6 +519,7 @@ export class RealtimeSyncController {
     setExtPanelCacheOwner(this.userId);
 
     const snapshot = await localDb.bootstrap(includeArchived);
+    await hydrateKvStateFromLocalDb(cleanUid).catch(() => 0);
     await hydrateOutboxFromLocalDb(snapshot.outbox);
     await hydratePersistedSessionMetrics().catch(() => 0);
     this.emitConversations(
@@ -621,6 +623,7 @@ export class RealtimeSyncController {
     setLocalMutationOwner(null);
     resetPersistedSessionMetricsCache();
     resetOrchestraRoomsCache();
+    resetKvStateCache();
     clearExtPanelCache();
     setExtPanelCacheOwner(null);
     await localDb.wipeCurrentUser().catch(() => false);

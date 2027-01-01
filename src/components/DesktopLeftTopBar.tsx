@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useDesktopShell } from '@imperal/ui-kit/shell';
 import { useWorkspaceLayout, type WorkspaceAppMode } from '../lib/workspaceLayoutContext';
 import { tx } from '../lib/i18n';
+import { getKvSync, setKvSync } from '../lib/kvState';
 
 const TOP_NAV_PATHS = {
   home: 'M3 10.5L12 3l9 7.5M5.5 9.5V20h13V9.5',
@@ -32,32 +33,22 @@ const TAB_META: Record<TopNavTabId, { labelKey: string; path: string; isMode: bo
 };
 
 function loadTopNavOrder(): TopNavTabId[] {
-  if (typeof window === 'undefined') return [...DEFAULT_TOP_NAV_ORDER];
-  try {
-    const raw = window.localStorage.getItem(TOP_NAV_ORDER_KEY);
-    if (!raw) return [...DEFAULT_TOP_NAV_ORDER];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [...DEFAULT_TOP_NAV_ORDER];
-    const valid = parsed.filter((id): id is TopNavTabId =>
-      (DEFAULT_TOP_NAV_ORDER as readonly string[]).includes(String(id))
-    );
-    const merged = [...valid];
-    for (const id of DEFAULT_TOP_NAV_ORDER) {
-      if (!merged.includes(id)) merged.push(id);
-    }
-    return merged;
-  } catch {
-    return [...DEFAULT_TOP_NAV_ORDER];
+  const parsed = getKvSync<unknown[]>(TOP_NAV_ORDER_KEY, [TOP_NAV_ORDER_KEY], (raw) =>
+    Array.isArray(raw) ? raw : null
+  );
+  if (!parsed) return [...DEFAULT_TOP_NAV_ORDER];
+  const valid = parsed.filter((id): id is TopNavTabId =>
+    (DEFAULT_TOP_NAV_ORDER as readonly string[]).includes(String(id))
+  );
+  const merged = [...valid];
+  for (const id of DEFAULT_TOP_NAV_ORDER) {
+    if (!merged.includes(id)) merged.push(id);
   }
+  return merged;
 }
 
 function saveTopNavOrder(order: TopNavTabId[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(TOP_NAV_ORDER_KEY, JSON.stringify(order));
-  } catch {
-    // ignore storage quota errors
-  }
+  setKvSync(TOP_NAV_ORDER_KEY, order, [TOP_NAV_ORDER_KEY]);
 }
 
 function NavSvg({ path }: { path: string }) {

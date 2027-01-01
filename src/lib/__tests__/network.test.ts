@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { backoffMs, nextState } from '../connectivity';
+import { resetKvStateCache } from '../kvState';
+import { resetLocalDbMemoryStores } from '../localDb';
 import { clearOutbox, enqueueOutbox, isNetworkFailure, listOutbox, removeOutbox, setOutboxOwner } from '../outbox';
 
 describe('connectivity (network spec 10c)', () => {
@@ -22,6 +24,9 @@ describe('connectivity (network spec 10c)', () => {
 describe('outbox', () => {
   const store = new Map<string, string>();
   beforeEach(() => {
+    resetKvStateCache();
+    resetLocalDbMemoryStores();
+    setOutboxOwner(null);
     store.clear();
     vi.stubGlobal('window', {
       localStorage: {
@@ -64,6 +69,8 @@ describe('outbox', () => {
 
 describe('the outbox worker sends every chat, whatever screen is open', () => {
   it('sends all waiting messages when online and keeps the ones that fail', async () => {
+    resetKvStateCache();
+    resetLocalDbMemoryStores();
     const store = new Map<string, string>();
     const events: string[] = [];
     vi.stubGlobal('window', {

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getKvSync, setKvSync } from '../lib/kvState';
 import {
   Blocks,
   Bot,
@@ -113,24 +114,17 @@ const LOCKED_CORE_RAIL_APPS: ReadonlyArray<{ app_id: string; name: string; descr
 ];
 
 function loadRailAppsOrder(): string[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(RAIL_APPS_ORDER_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string' && Boolean(v.trim())) : [];
-  } catch {
-    return [];
-  }
+  return (
+    getKvSync<string[]>(RAIL_APPS_ORDER_KEY, [RAIL_APPS_ORDER_KEY], (raw) =>
+      Array.isArray(raw)
+        ? raw.filter((v): v is string => typeof v === 'string' && Boolean(v.trim()))
+        : null
+    ) ?? []
+  );
 }
 
 function saveRailAppsOrder(ids: string[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(RAIL_APPS_ORDER_KEY, JSON.stringify(ids));
-  } catch {
-    // ignore storage quota errors
-  }
+  setKvSync(RAIL_APPS_ORDER_KEY, ids, [RAIL_APPS_ORDER_KEY]);
 }
 
 const PREVIEW_CLOUD_BYOLLM: CloudByollmConfig = normalizeCloudByollmConfig({
@@ -243,25 +237,15 @@ function extractByollmError(err: unknown, fallback: string): { message: string; 
 const DISMISSED_NOTIFS_KEY = 'webbee_desktop_dismissed_notifs_v1';
 
 function loadDismissedNotifKeys(): Set<string> {
-  if (typeof window === 'undefined') return new Set();
-  try {
-    const raw = window.localStorage.getItem(DISMISSED_NOTIFS_KEY);
-    if (!raw) return new Set();
-    const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? new Set(arr.filter((v): v is string => typeof v === 'string')) : new Set();
-  } catch {
-    return new Set();
-  }
+  const arr = getKvSync<string[]>(DISMISSED_NOTIFS_KEY, [DISMISSED_NOTIFS_KEY], (raw) =>
+    Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : null
+  );
+  return arr ? new Set(arr) : new Set();
 }
 
 function saveDismissedNotifKeys(keys: Set<string>): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const trimmed = Array.from(keys).slice(-200);
-    window.localStorage.setItem(DISMISSED_NOTIFS_KEY, JSON.stringify(trimmed));
-  } catch {
-    // ignore storage quota errors
-  }
+  const trimmed = Array.from(keys).slice(-200);
+  setKvSync(DISMISSED_NOTIFS_KEY, trimmed, [DISMISSED_NOTIFS_KEY]);
 }
 
 function getBellItemKey(item: BellNotification): string {

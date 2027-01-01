@@ -1,4 +1,5 @@
 import { saveAccountVoice } from '../../lib/voicePrefs';
+import { getKvStringSync, setKvStringSync } from '../../lib/kvState';
 // these are the kit's (one implementation on every surface)
 import { VOICE_SPEED_OPTIONS, DEFAULT_VOICE_SPEED, normalizeVoiceSpeed, type VoicePlaybackSpeed } from '@imperal/ui-kit/work';
 export { VOICE_SPEED_OPTIONS, DEFAULT_VOICE_SPEED, normalizeVoiceSpeed, formatVoiceSpeed, type VoicePlaybackSpeed } from '@imperal/ui-kit/work';
@@ -30,23 +31,13 @@ export function nextVoiceSpeed(current: number): VoicePlaybackSpeed {
 }
 
 export function loadSavedVoiceSpeed(): VoicePlaybackSpeed {
-  if (typeof window === 'undefined') return DEFAULT_VOICE_SPEED;
-  try {
-    const raw = window.localStorage.getItem(VOICE_SPEED_STORAGE_KEY);
-    if (!raw) return DEFAULT_VOICE_SPEED;
-    return normalizeVoiceSpeed(parseFloat(raw));
-  } catch {
-    return DEFAULT_VOICE_SPEED;
-  }
+  const raw = getKvStringSync(VOICE_SPEED_STORAGE_KEY, [VOICE_SPEED_STORAGE_KEY]);
+  if (!raw) return DEFAULT_VOICE_SPEED;
+  return normalizeVoiceSpeed(parseFloat(raw));
 }
 
 export function saveVoiceSpeed(speed: VoicePlaybackSpeed, opts?: { fromAccount?: boolean }): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(VOICE_SPEED_STORAGE_KEY, String(speed));
-  } catch {
-    // ignore storage quota errors
-  }
+  setKvStringSync(VOICE_SPEED_STORAGE_KEY, String(speed), [VOICE_SPEED_STORAGE_KEY]);
   // the account holds it for every device (spec section 9); this copy is only the cache
   if (!opts?.fromAccount) void saveAccountVoice({ speed });
 }

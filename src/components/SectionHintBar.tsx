@@ -3,28 +3,22 @@ import { HelpCircle, X } from 'lucide-react';
 import { useI18n } from '../lib/ui-helpers';
 import type { NavSection } from '@imperal/ui-kit/work';
 import { IconButton } from '@imperal/ui-kit/controls';
+import { getKvSync, setKvSync } from '../lib/kvState';
 
 const SHOWN_KEY = 'webbee_desktop_shown_hints_v1';
 
 function readShown(): Record<string, boolean> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(SHOWN_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {};
-  } catch {
-    return {};
-  }
+  return (
+    getKvSync<Record<string, boolean>>(SHOWN_KEY, [SHOWN_KEY], (raw) =>
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, boolean>)
+        : null
+    ) ?? {}
+  );
 }
 
 function writeShown(next: Record<string, boolean>): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(SHOWN_KEY, JSON.stringify(next));
-  } catch {
-    // ignore storage errors
-  }
+  setKvSync(SHOWN_KEY, next, [SHOWN_KEY]);
 }
 
 export interface SectionHintCopy {

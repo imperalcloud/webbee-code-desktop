@@ -7,6 +7,10 @@ vi.mock('../localDb', () => ({
   localDb: {
     setSyncCursor: (...args: unknown[]) => setSyncCursorMock(...args),
     getSyncCursor: (...args: unknown[]) => getSyncCursorMock(...args),
+    kvGet: vi.fn().mockResolvedValue(null),
+    kvSet: vi.fn().mockResolvedValue(undefined),
+    kvDelete: vi.fn().mockResolvedValue(true),
+    kvListPrefix: vi.fn().mockResolvedValue([]),
   },
 }));
 

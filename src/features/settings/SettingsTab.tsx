@@ -1,4 +1,5 @@
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
+import { getKvStringSync, setKvStringSync } from '../../lib/kvState';
 import { PAGE_BAR_H } from '@imperal/ui-kit/shell';
 import { AppVersionChip } from '../../components/AppVersionChip';
 import React, { useState, useEffect, useCallback } from 'react';
@@ -463,10 +464,9 @@ export function SettingsTab({
         if (rawMode === 'when_spoken' || rawMode === 'always') {
           resolvedMode = rawMode;
         } else if (rawMode === 'on') {
-          const savedLocal =
-            typeof window !== 'undefined'
-              ? window.localStorage.getItem('webbee_voice_reply_mode_pref')
-              : null;
+          const savedLocal = getKvStringSync('webbee_voice_reply_mode_pref', [
+            'webbee_voice_reply_mode_pref',
+          ]);
           resolvedMode = savedLocal === 'always' ? 'always' : 'when_spoken';
         }
         setVoicePref({
@@ -500,7 +500,11 @@ export function SettingsTab({
     try {
       await onSaveSettings(nextDraft);
       api.setBaseUrl(nextDraft.gateway_url.trim().replace(/\/+$/, ''));
-      localStorage.setItem('imp_gateway_url', nextDraft.gateway_url.trim().replace(/\/+$/, ''));
+      setKvStringSync(
+        'imp_gateway_url',
+        nextDraft.gateway_url.trim().replace(/\/+$/, ''),
+        ['imp_gateway_url']
+      );
       setSavedToast(t('settings.saved_toast'));
       setTimeout(() => setSavedToast(null), 2600);
     } catch (err) {
@@ -530,14 +534,16 @@ export function SettingsTab({
 
   const handleSaveVoicePref = async (nextPref: VoiceReplyPref) => {
     setVoicePref(nextPref);
+    setKvStringSync('webbee_voice_reply_mode_pref', nextPref.reply_mode, [
+      'webbee_voice_reply_mode_pref',
+    ]);
     if (typeof window !== 'undefined') {
       try {
-        window.localStorage.setItem('webbee_voice_reply_mode_pref', nextPref.reply_mode);
         window.dispatchEvent(
           new CustomEvent('webbee-voice-reply-pref-changed', { detail: nextPref })
         );
       } catch {
-        // ignore storage errors
+        // ignore event errors
       }
     }
     setSavingVoice(true);

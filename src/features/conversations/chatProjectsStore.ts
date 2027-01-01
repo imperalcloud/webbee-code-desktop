@@ -17,6 +17,7 @@
 
 import { api } from '../../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
+import { getKvStringSync, getKvSync, setKvStringSync, setKvSync } from '../../lib/kvState';
 import { localDb, type LocalProjectRow } from '../../lib/localDb';
 import {
   applyPendingProjectOverlays,
@@ -215,40 +216,32 @@ export function normalizeChatProject(raw: unknown): ChatProject | null {
 }
 
 export function loadChatProjects(): ChatProject[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(PROJECTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const out: ChatProject[] = [];
-    const seen = new Set<string>();
-    for (const entry of parsed) {
-      const normalized = normalizeChatProject(entry);
-      if (normalized && !seen.has(normalized.id)) {
-        seen.add(normalized.id);
-        out.push(normalized);
-      }
+  const parsed = getKvSync<unknown[]>(PROJECTS_KEY, [PROJECTS_KEY], (raw) =>
+    Array.isArray(raw) ? raw : null
+  );
+  if (!parsed) return [];
+  const out: ChatProject[] = [];
+  const seen = new Set<string>();
+  for (const entry of parsed) {
+    const normalized = normalizeChatProject(entry);
+    if (normalized && !seen.has(normalized.id)) {
+      seen.add(normalized.id);
+      out.push(normalized);
     }
-    return out;
-  } catch {
-    return [];
   }
+  return out;
 }
 
 export function saveChatProjects(projects: ChatProject[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const normalized = projects
-      .map((p) => normalizeChatProject(p))
-      .filter((p): p is ChatProject => p !== null);
-    window.localStorage.setItem(PROJECTS_KEY, JSON.stringify(normalized));
-  } catch {
-    // ignore storage quota errors
-  }
+  const normalized = projects
+    .map((p) => normalizeChatProject(p))
+    .filter((p): p is ChatProject => p !== null);
+  setKvSync(PROJECTS_KEY, normalized, [PROJECTS_KEY]);
   // every view that lists projects (the left rail, chats, coworking) refreshes from one signal
   try {
-    window.dispatchEvent?.(new CustomEvent(CHAT_PROJECTS_CHANGED_EVENT));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent?.(new CustomEvent(CHAT_PROJECTS_CHANGED_EVENT));
+    }
   } catch {
     // no DOM events outside the app (tests)
   }
@@ -278,77 +271,51 @@ export function takePendingOpenProject(): string | null {
 }
 
 export function loadConversationProjectMap(): Record<string, string> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(CONV_PROJECT_MAP_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof k === 'string' && k.trim() && typeof v === 'string' && v.trim()) {
-        out[k.trim()] = v.trim();
-      }
+  const parsed = getKvSync<Record<string, unknown>>(
+    CONV_PROJECT_MAP_KEY,
+    [CONV_PROJECT_MAP_KEY],
+    (raw) => (raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null)
+  );
+  if (!parsed) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    if (typeof k === 'string' && k.trim() && typeof v === 'string' && v.trim()) {
+      out[k.trim()] = v.trim();
     }
-    return out;
-  } catch {
-    return {};
   }
+  return out;
 }
 
 export function saveConversationProjectMap(map: Record<string, string>): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(CONV_PROJECT_MAP_KEY, JSON.stringify(map));
-  } catch {
-    // ignore storage quota errors
-  }
+  setKvSync(CONV_PROJECT_MAP_KEY, map, [CONV_PROJECT_MAP_KEY]);
 }
 
 export function loadPinnedConversationMap(): Record<string, boolean> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(PINNED_CONVS_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
-    const out: Record<string, boolean> = {};
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof k === 'string' && k.trim() && typeof v === 'boolean') {
-        out[k.trim()] = v;
-      }
+  const parsed = getKvSync<Record<string, unknown>>(
+    PINNED_CONVS_KEY,
+    [PINNED_CONVS_KEY],
+    (raw) => (raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null)
+  );
+  if (!parsed) return {};
+  const out: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    if (typeof k === 'string' && k.trim() && typeof v === 'boolean') {
+      out[k.trim()] = v;
     }
-    return out;
-  } catch {
-    return {};
   }
+  return out;
 }
 
 export function savePinnedConversationMap(map: Record<string, boolean>): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(PINNED_CONVS_KEY, JSON.stringify(map));
-  } catch {
-    // ignore storage quota errors
-  }
+  setKvSync(PINNED_CONVS_KEY, map, [PINNED_CONVS_KEY]);
 }
 
 export function isChatProjectsMigratedV1(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage.getItem(MIGRATED_V1_KEY) === '1';
-  } catch {
-    return false;
-  }
+  return getKvStringSync(MIGRATED_V1_KEY, [MIGRATED_V1_KEY]) === '1';
 }
 
 export function markChatProjectsMigratedV1(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(MIGRATED_V1_KEY, '1');
-  } catch {
-    // ignore storage errors
-  }
+  setKvStringSync(MIGRATED_V1_KEY, '1', [MIGRATED_V1_KEY]);
 }
 
 export function getDefaultChatProjectsTransport(): ChatProjectsTransport {

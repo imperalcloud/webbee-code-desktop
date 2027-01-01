@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getKvSync, setKvSync } from '../../lib/kvState';
 import { localDb, type LocalAgentRow } from '../../lib/localDb';
 import { accountTotals, EMPTY_TOTALS, feedWorkMs, type SessionTotals } from '../../lib/sessionTotals';
 import { splitLocalFolderNote, type ShareRight } from '@imperal/ui-kit/work';
@@ -255,65 +256,60 @@ function loadJoinProject(raw: unknown): PersistedAgentSession['joinProject'] {
 }
 
 export function loadPersistedAgentSessions(): AgentSessionRuntimeState[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(AGENT_SESSIONS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((s): s is PersistedAgentSession => Boolean(s && typeof s === 'object' && typeof s.id === 'string'))
-      .slice(0, MAX_PERSISTED_SESSIONS)
-      .map((s) => ({
-        id: s.id,
-        slotId: normalizeAgentSlotId(typeof s.slotId === 'string' && s.slotId.trim() ? s.slotId : s.id.slice(-6)),
-        title: typeof s.title === 'string' && s.title.trim() ? s.title : 'Agent Session',
-        kind: s.kind === 'remote' ? 'remote' : 'local',
-        remoteSessionId: typeof s.remoteSessionId === 'string' ? s.remoteSessionId : undefined,
-        repoKey: typeof s.repoKey === 'string' ? s.repoKey : undefined,
-        project:
-          s.project && typeof s.project === 'object' && typeof s.project.path === 'string'
-            ? s.project
-            : null,
-        workspaceScope:
-          s.project && typeof s.project === 'object' && typeof s.project.path === 'string' && s.project.path.trim()
+  const parsed = getKvSync<unknown[]>(AGENT_SESSIONS_STORAGE_KEY, [AGENT_SESSIONS_STORAGE_KEY], (raw) =>
+    Array.isArray(raw) ? raw : null
+  );
+  if (!parsed) return [];
+  return parsed
+    .filter((s): s is PersistedAgentSession => Boolean(s && typeof s === 'object' && typeof (s as PersistedAgentSession).id === 'string'))
+    .slice(0, MAX_PERSISTED_SESSIONS)
+    .map((s) => ({
+      id: s.id,
+      slotId: normalizeAgentSlotId(typeof s.slotId === 'string' && s.slotId.trim() ? s.slotId : s.id.slice(-6)),
+      title: typeof s.title === 'string' && s.title.trim() ? s.title : 'Agent Session',
+      kind: s.kind === 'remote' ? 'remote' : 'local',
+      remoteSessionId: typeof s.remoteSessionId === 'string' ? s.remoteSessionId : undefined,
+      repoKey: typeof s.repoKey === 'string' ? s.repoKey : undefined,
+      project:
+        s.project && typeof s.project === 'object' && typeof s.project.path === 'string'
+          ? s.project
+          : null,
+      workspaceScope:
+        s.project && typeof s.project === 'object' && typeof s.project.path === 'string' && s.project.path.trim()
+          ? 'folder'
+          : s.workspaceScope === 'folder'
             ? 'folder'
-            : s.workspaceScope === 'folder'
-              ? 'folder'
-              : 'computer',
-        mode: s.mode === 'plan' || s.mode === 'autopilot' ? s.mode : 'default',
-        modelTier:
-          s.modelTier === 'webbeesmart' || s.modelTier === 'supersmart' || s.modelTier === 'ultrasmart'
-            ? s.modelTier
-            : '',
-        marathon: typeof s.marathon === 'boolean' ? s.marathon : true,
-        timeline: sanitizeTimeline(s.timeline),
-        todos: Array.isArray(s.todos) ? s.todos : [],
-        // the session's own totals are kept too (owner 12-14: the counter fell back to one turn after a restart)
-        usage:
-          s.usage && typeof s.usage === 'object'
-            ? {
-                tokens: Number(s.usage.tokens) || 0,
-                credits: Number(s.usage.credits) || 0,
-                ...(s.usage.session_tokens != null ? { session_tokens: Number(s.usage.session_tokens) || 0 } : {}),
-                ...(s.usage.session_credits != null ? { session_credits: Number(s.usage.session_credits) || 0 } : {}),
-                ...(s.usage.session_split && typeof s.usage.session_split === 'object' ? { session_split: s.usage.session_split } : {}),
-              }
-            : { tokens: 0, credits: 0 },
-        totals: loadTotals(s),
-        activeRunId: typeof s.activeRunId === 'string' && s.activeRunId.trim() ? s.activeRunId : null,
-        conversationId: typeof s.conversationId === 'string' && s.conversationId.trim() ? s.conversationId.trim() : null,
-        joinProject: loadJoinProject(s.joinProject),
-        createdAt: typeof s.createdAt === 'string' ? s.createdAt : new Date().toISOString(),
-        updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : new Date().toISOString(),
-        running: false,
-        pendingConfirm: null,
-        proofMode: '',
-        queuedMessages: [],
-      }));
-  } catch {
-    return [];
-  }
+            : 'computer',
+      mode: s.mode === 'plan' || s.mode === 'autopilot' ? s.mode : 'default',
+      modelTier:
+        s.modelTier === 'webbeesmart' || s.modelTier === 'supersmart' || s.modelTier === 'ultrasmart'
+          ? s.modelTier
+          : '',
+      marathon: typeof s.marathon === 'boolean' ? s.marathon : true,
+      timeline: sanitizeTimeline(s.timeline),
+      todos: Array.isArray(s.todos) ? s.todos : [],
+      // the session's own totals are kept too (owner 12-14: the counter fell back to one turn after a restart)
+      usage:
+        s.usage && typeof s.usage === 'object'
+          ? {
+              tokens: Number(s.usage.tokens) || 0,
+              credits: Number(s.usage.credits) || 0,
+              ...(s.usage.session_tokens != null ? { session_tokens: Number(s.usage.session_tokens) || 0 } : {}),
+              ...(s.usage.session_credits != null ? { session_credits: Number(s.usage.session_credits) || 0 } : {}),
+              ...(s.usage.session_split && typeof s.usage.session_split === 'object' ? { session_split: s.usage.session_split } : {}),
+            }
+          : { tokens: 0, credits: 0 },
+      totals: loadTotals(s),
+      activeRunId: typeof s.activeRunId === 'string' && s.activeRunId.trim() ? s.activeRunId : null,
+      conversationId: typeof s.conversationId === 'string' && s.conversationId.trim() ? s.conversationId.trim() : null,
+      joinProject: loadJoinProject(s.joinProject),
+      createdAt: typeof s.createdAt === 'string' ? s.createdAt : new Date().toISOString(),
+      updatedAt: typeof s.updatedAt === 'string' ? s.updatedAt : new Date().toISOString(),
+      running: false,
+      pendingConfirm: null,
+      proofMode: '',
+      queuedMessages: [],
+    }));
 }
 
 const MAX_LOCALSTORAGE_AGENT_BYTES = 350_000;
@@ -414,20 +410,10 @@ function performSavePersistedAgentSessions(
         updatedAt: s.updatedAt,
       }));
     const compactMirror = compactAgentSessionsForLocalStorage(payload);
-    try {
-      window.localStorage.setItem(AGENT_SESSIONS_STORAGE_KEY, JSON.stringify(compactMirror));
-    } catch {
-      // Fallback: strip timelines completely from localStorage mirror (full timeline is in SQLite)
-      try {
-        window.localStorage.setItem(
-          AGENT_SESSIONS_STORAGE_KEY,
-          JSON.stringify(compactAgentSessionsForLocalStorage(payload.slice(0, 8)).map((s) => ({ ...s, timeline: [] })))
-        );
-      } catch {
-        // ignore quota errors
-      }
+    setKvSync(AGENT_SESSIONS_STORAGE_KEY, compactMirror, [AGENT_SESSIONS_STORAGE_KEY]);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(AGENT_SESSIONS_CHANGED_EVENT));
     }
-    window.dispatchEvent(new CustomEvent(AGENT_SESSIONS_CHANGED_EVENT));
     if (!opts?.skipLocalDb) {
       const now = new Date().toISOString();
       const agentRows: LocalAgentRow[] = payload.map((s) => ({

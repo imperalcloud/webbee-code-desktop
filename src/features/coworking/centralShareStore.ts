@@ -16,6 +16,7 @@
 
 import { api, ApiRequestError } from '../../lib/api';
 import { invokeCommand, isTauriEnvironment } from '../../lib/bridge';
+import { getKvStringSync, getKvSync, setKvStringSync, setKvSync } from '../../lib/kvState';
 import { localDb, type LocalSharedRow } from '../../lib/localDb';
 import { isLocalOnlyAgentId } from '../conversations/agentSessionsStore';
 import type { CloudAgency, CloudRole, CloudShareRecord, ConversationShareSummary, ShareGranteeKind, ShareRecipientSummary, ShareResourceType, ShareRight } from '@imperal/ui-kit/work';
@@ -202,55 +203,35 @@ export function normalizeShareRecord(raw: unknown): CloudShareRecord | null {
 }
 
 export function loadLocalShares(): CloudShareRecord[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(SHARES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    const out: CloudShareRecord[] = [];
-    const seen = new Set<string>();
-    for (const entry of parsed) {
-      const norm = normalizeShareRecord(entry);
-      if (norm && !seen.has(norm.id)) {
-        seen.add(norm.id);
-        out.push(norm);
-      }
+  const parsed = getKvSync<unknown[]>(SHARES_STORAGE_KEY, [SHARES_STORAGE_KEY], (raw) =>
+    Array.isArray(raw) ? raw : null
+  );
+  if (!parsed) return [];
+  const out: CloudShareRecord[] = [];
+  const seen = new Set<string>();
+  for (const entry of parsed) {
+    const norm = normalizeShareRecord(entry);
+    if (norm && !seen.has(norm.id)) {
+      seen.add(norm.id);
+      out.push(norm);
     }
-    return out;
-  } catch {
-    return [];
   }
+  return out;
 }
 
 export function saveLocalShares(shares: CloudShareRecord[]): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const normalized = shares
-      .map((s) => normalizeShareRecord(s))
-      .filter((s): s is CloudShareRecord => s !== null);
-    window.localStorage.setItem(SHARES_STORAGE_KEY, JSON.stringify(normalized));
-  } catch {
-    // ignore quota errors
-  }
+  const normalized = shares
+    .map((s) => normalizeShareRecord(s))
+    .filter((s): s is CloudShareRecord => s !== null);
+  setKvSync(SHARES_STORAGE_KEY, normalized, [SHARES_STORAGE_KEY]);
 }
 
 export function isCentralSharesMigratedV1(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage.getItem(SHARES_MIGRATED_KEY) === '1';
-  } catch {
-    return false;
-  }
+  return getKvStringSync(SHARES_MIGRATED_KEY, [SHARES_MIGRATED_KEY]) === '1';
 }
 
 export function markCentralSharesMigratedV1(): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(SHARES_MIGRATED_KEY, '1');
-  } catch {
-    // ignore storage errors
-  }
+  setKvStringSync(SHARES_MIGRATED_KEY, '1', [SHARES_MIGRATED_KEY]);
 }
 
 export function buildPreviewShares(): CloudShareRecord[] {

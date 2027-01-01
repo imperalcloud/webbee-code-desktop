@@ -18,6 +18,7 @@ import type { AgentMode, ModelTier } from '@imperal/ui-kit/work';
 import type { ChatProjectRole } from '../features/conversations/chatProjectsStore';
 import type { ResourceAccess } from './accessContract';
 import type { LiveAgentGroup } from './liveAgents';
+import { getKvSync, setKvSync } from './kvState';
 
 export type WorkspaceSidebarSectionKey =
   | 'projects'
@@ -511,12 +512,13 @@ function sanitizeOrderMap(raw: unknown): Record<string, string[]> {
 
 export function loadWorkspaceSidebarPrefs(): WorkspaceSidebarPrefs {
   const defaults = createDefaultWorkspaceSidebarPrefs();
-  if (typeof window === 'undefined') return defaults;
   try {
-    const raw = window.localStorage.getItem(WORKSPACE_SIDEBAR_PREFS_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw);
-    if (!isPlainRecord(parsed)) return defaults;
+    const parsed = getKvSync<Record<string, unknown>>(
+      WORKSPACE_SIDEBAR_PREFS_KEY,
+      [WORKSPACE_SIDEBAR_PREFS_KEY],
+      (raw) => (isPlainRecord(raw) ? raw : null)
+    );
+    if (!parsed) return defaults;
 
     const closedSectionsRaw = sanitizeBoolMap(parsed.closedSections);
     const closedSections: Partial<Record<WorkspaceSidebarSectionKey, boolean>> = {
@@ -554,12 +556,7 @@ export function loadWorkspaceSidebarPrefs(): WorkspaceSidebarPrefs {
 }
 
 export function saveWorkspaceSidebarPrefs(prefs: WorkspaceSidebarPrefs): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(WORKSPACE_SIDEBAR_PREFS_KEY, JSON.stringify(prefs));
-  } catch {
-    // ignore storage quota errors
-  }
+  setKvSync(WORKSPACE_SIDEBAR_PREFS_KEY, prefs, [WORKSPACE_SIDEBAR_PREFS_KEY]);
 }
 
 /** Pure immutable updater: mark an item's current result signature as seen (clears green unseen dot). */

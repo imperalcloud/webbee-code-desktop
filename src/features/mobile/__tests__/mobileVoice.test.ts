@@ -233,6 +233,8 @@ describe('mobileVoice iOS audio engine', () => {
 
   it('syncs voice playback speed across Settings, Composer, and mobileAudioPlayer', async () => {
     const { mobileAudioPlayer, VOICE_SPEED_STORAGE_KEY } = await import('../mobileVoice');
+    const { getKvStringSync, resetKvStateCache } = await import('../../../lib/kvState');
+    resetKvStateCache();
     const storage = new Map<string, string>();
     const dispatched: number[] = [];
     const origWindow = globalThis.window;
@@ -250,6 +252,7 @@ describe('mobileVoice iOS audio engine', () => {
         localStorage: {
           getItem: (k: string) => storage.get(k) ?? null,
           setItem: (k: string, v: string) => storage.set(k, v),
+          removeItem: (k: string) => storage.delete(k),
         },
         dispatchEvent: (e: { type?: string; detail?: unknown }) => {
           if (e?.type === 'webbee-voice-speed-changed' && typeof e.detail === 'number') {
@@ -261,7 +264,8 @@ describe('mobileVoice iOS audio engine', () => {
       const applied = mobileAudioPlayer.setPlaybackRate(1.5);
       expect(applied).toBe(1.5);
       expect(mobileAudioPlayer.getPlaybackRate()).toBe(1.5);
-      expect(storage.get(VOICE_SPEED_STORAGE_KEY)).toBe('1.5');
+      expect(getKvStringSync(VOICE_SPEED_STORAGE_KEY)).toBe('1.5');
+      expect(storage.get(VOICE_SPEED_STORAGE_KEY)).toBeUndefined();
       expect(dispatched).toEqual([1.5]);
       // Reset back to default 1.2x
       mobileAudioPlayer.setPlaybackRate(1.2);

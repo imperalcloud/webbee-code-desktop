@@ -12,6 +12,7 @@ import {
   type VoicePlaybackSpeed,
 } from '../features/mobile/mobileVoice';
 import { tx } from '../lib/i18n';
+import { getKvStringSync, setKvStringSync } from '../lib/kvState';
 
 export type ComposerSendShortcut = 'enter' | 'mod_enter';
 
@@ -19,39 +20,21 @@ const SEND_SHORTCUT_KEY = 'webbee_composer_send_shortcut';
 const VOICE_AUTOSEND_KEY = 'webbee_voice_autosend';
 
 export function loadComposerSendShortcut(): ComposerSendShortcut {
-  if (typeof window === 'undefined') return 'enter';
-  try {
-    return window.localStorage.getItem(SEND_SHORTCUT_KEY) === 'mod_enter' ? 'mod_enter' : 'enter';
-  } catch {
-    return 'enter';
-  }
+  return getKvStringSync(SEND_SHORTCUT_KEY, [SEND_SHORTCUT_KEY]) === 'mod_enter'
+    ? 'mod_enter'
+    : 'enter';
 }
 
 export function saveComposerSendShortcut(mode: ComposerSendShortcut): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(SEND_SHORTCUT_KEY, mode);
-  } catch {
-    // ignore storage errors
-  }
+  setKvStringSync(SEND_SHORTCUT_KEY, mode, [SEND_SHORTCUT_KEY]);
 }
 
 export function loadVoiceAutoSendPref(): boolean {
-  if (typeof window === 'undefined') return false;
-  try {
-    return window.localStorage.getItem(VOICE_AUTOSEND_KEY) === '1';
-  } catch {
-    return false;
-  }
+  return getKvStringSync(VOICE_AUTOSEND_KEY, [VOICE_AUTOSEND_KEY]) === '1';
 }
 
 export function saveVoiceAutoSendPref(next: boolean): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(VOICE_AUTOSEND_KEY, next ? '1' : '0');
-  } catch {
-    // ignore storage errors
-  }
+  setKvStringSync(VOICE_AUTOSEND_KEY, next ? '1' : '0', [VOICE_AUTOSEND_KEY]);
 }
 
 export interface UseVoiceDictationOptions {

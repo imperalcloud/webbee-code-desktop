@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { resetKvStateCache } from '../../../lib/kvState';
+import { resetLocalDbMemoryStores } from '../../../lib/localDb';
 import {
   agentCloudId,
   createLocalAgentSession,
@@ -10,12 +12,15 @@ import {
 // first turn, so its project is kept on the agent until then
 describe('an agent put in a project before the cloud knows it', () => {
   beforeEach(() => {
+    resetKvStateCache();
+    resetLocalDbMemoryStores();
     // a storage in memory, as the other store tests use
     const data = new Map<string, string>();
-    (globalThis as unknown as { window: { localStorage: Pick<Storage, 'getItem' | 'setItem'> } }).window = {
+    (globalThis as unknown as { window: { localStorage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> } }).window = {
       localStorage: {
         getItem: (k: string) => data.get(k) ?? null,
         setItem: (k: string, v: string) => void data.set(k, String(v)),
+        removeItem: (k: string) => void data.delete(k),
       },
     };
   });

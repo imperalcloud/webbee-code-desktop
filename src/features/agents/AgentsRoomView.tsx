@@ -3,6 +3,7 @@ import { SidebarSectionHeader, SidebarTop, sidebarSectionClass, useSectionOpen }
 import { EmptyActions } from '@imperal/ui-kit/work';
 import { cleanAgentName } from '@imperal/ui-kit/work';
 import { OPEN_AGENT_EVENT, takeOpenAgentRequest } from '../../lib/openAgentRequest';
+import { getKvStringSync, setKvStringSync } from '../../lib/kvState';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { AgentReplyBox } from '../../components/AgentReplyBox';
 import { IdChip } from '@imperal/ui-kit/work';
@@ -573,19 +574,11 @@ export const AgentsRoomView: React.FC<AgentsRoomViewProps> = ({ onDeployLocal })
   // owner 12-13: the room showed dozens of finished agents and a web of old threads nobody can read.
   // By default only agents that live now: working, waiting for you, failed recently, or moved in the last hours.
   const [showAllAgents, setShowAllAgents] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('webbee.agents.showAll') === '1';
-    } catch {
-      return false;
-    }
+    return getKvStringSync('webbee.agents.showAll', ['webbee.agents.showAll']) === '1';
   });
   const toggleShowAllAgents = useCallback(() => {
     setShowAllAgents((v) => {
-      try {
-        localStorage.setItem('webbee.agents.showAll', v ? '0' : '1');
-      } catch {
-        /* not remembered */
-      }
+      setKvStringSync('webbee.agents.showAll', v ? '0' : '1', ['webbee.agents.showAll']);
       return !v;
     });
   }, []);

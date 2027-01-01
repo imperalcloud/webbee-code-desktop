@@ -18,6 +18,7 @@ import {
   canReleaseOnThisDevice,
 } from '../../lib/deviceRelease';
 import { saveAccountVoice, type VoiceReplyMode } from '../../lib/voicePrefs';
+import { getKvStringSync, setKvStringSync } from '../../lib/kvState';
 import { agentCloudId, hydrateCachedAgentSessions, isLocalOnlyAgentId, sameAnswerIndex, sameTextIndex, turnAnswerIndex, type AgentFileRef, type QueuedMessageItem } from './agentSessionsStore';
 
 /** the person's own line shows the names of the files that went with it */
@@ -3149,13 +3150,11 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
               setVoicePref((prev) => ({ ...prev, reply_mode: 'off', voice: pref.voice ?? prev.voice }));
             } else {
               let savedGranular: UnifiedTtsReplyMode = 'when_spoken';
-              try {
-                const stored = window.localStorage.getItem('webbee_voice_reply_mode_pref');
-                if (stored === 'always' || stored === 'when_spoken') {
-                  savedGranular = stored;
-                }
-              } catch {
-                // ignore storage errors
+              const stored = getKvStringSync('webbee_voice_reply_mode_pref', [
+                'webbee_voice_reply_mode_pref',
+              ]);
+              if (stored === 'always' || stored === 'when_spoken') {
+                savedGranular = stored;
               }
               const resolvedMode: UnifiedTtsReplyMode =
                 rawMode === 'always' || rawMode === 'when_spoken' ? rawMode : savedGranular;
@@ -4682,14 +4681,14 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({
     async (nextMode: UnifiedTtsReplyMode) => {
       const nextPref: VoiceReplyPref = { ...voicePref, reply_mode: nextMode };
       setVoicePref(nextPref);
+      setKvStringSync('webbee_voice_reply_mode_pref', nextMode, ['webbee_voice_reply_mode_pref']);
       if (typeof window !== 'undefined') {
         try {
-          window.localStorage.setItem('webbee_voice_reply_mode_pref', nextMode);
           window.dispatchEvent(
             new CustomEvent('webbee-voice-reply-pref-changed', { detail: nextPref })
           );
         } catch {
-          // ignore storage errors
+          // ignore event errors
         }
       }
       try {

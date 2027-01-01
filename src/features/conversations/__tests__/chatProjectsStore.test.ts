@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getKvStringSync, resetKvStateCache } from '../../../lib/kvState';
+import { resetLocalDbMemoryStores } from '../../../lib/localDb';
 import {
   CHAT_PROJECTS_MIGRATED_V1_KEY,
   createCloudChatProject,
@@ -21,6 +23,8 @@ describe('chatProjectsStore — cloud sync, one-time migration, fallback & local
   const storage = new Map<string, string>();
 
   beforeEach(() => {
+    resetKvStateCache();
+    resetLocalDbMemoryStores();
     storage.clear();
     vi.stubGlobal('window', {
       localStorage: {
@@ -93,6 +97,9 @@ describe('chatProjectsStore — cloud sync, one-time migration, fallback & local
     savePinnedConversationMap({ conv_1: true, conv_2: false });
     expect(loadPinnedConversationMap()).toEqual({ conv_1: true, conv_2: false });
 
+    // Simulate cold boot with corrupted legacy localStorage payloads
+    resetKvStateCache();
+    resetLocalDbMemoryStores();
     storage.set('webbee_desktop_chat_projects_v1', '{broken-json');
     storage.set('webbee_desktop_conv_project_map_v1', '[]');
     storage.set('webbee_desktop_pinned_convs_v1', 'null');
@@ -238,7 +245,8 @@ describe('chatProjectsStore — cloud sync, one-time migration, fallback & local
       conv_1: 'proj_cloud_new001',
       conv_2: 'proj_cloud_existing',
     });
-    expect(storage.get(CHAT_PROJECTS_MIGRATED_V1_KEY)).toBe('1');
+    expect(getKvStringSync(CHAT_PROJECTS_MIGRATED_V1_KEY)).toBe('1');
+    expect(storage.get(CHAT_PROJECTS_MIGRATED_V1_KEY)).toBeUndefined();
     expect(isChatProjectsMigratedV1()).toBe(true);
 
     const syncedAgain = await syncCloudChatProjects(transport);

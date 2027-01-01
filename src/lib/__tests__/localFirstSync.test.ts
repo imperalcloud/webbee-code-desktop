@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteKvSync, getKvSync, resetKvStateCache } from '../kvState';
+import { resetLocalDbMemoryStores } from '../localDb';
 import {
   applyPendingConversationOverlays,
   applyPendingProjectOverlays,
@@ -48,6 +50,8 @@ describe('localFirstSync queue, coalescing, overlays, and background promotion',
   let stopWorker: (() => void) | null = null;
 
   beforeEach(() => {
+    resetKvStateCache();
+    resetLocalDbMemoryStores();
     vi.stubGlobal('window', {
       localStorage: new MemoryStorage(),
       dispatchEvent: vi.fn(),
@@ -573,7 +577,8 @@ describe('localFirstSync queue, coalescing, overlays, and background promotion',
     clearLocalMutations();
 
     enqueueLocalMutation({ kind: 'conv_delete', convId: 'c_gone_1' });
-    expect(sharedStorage.getItem('webbee_desktop_delete_tombstones_v1')).toContain('c_gone_1');
+    expect(JSON.stringify(getKvSync('webbee_desktop_delete_tombstones_v1'))).toContain('c_gone_1');
+    expect(sharedStorage.getItem('webbee_desktop_delete_tombstones_v1')).toBeNull();
     expect(getDeletedConversationTombstones().has('c_gone_1')).toBe(true);
 
     // Simulate another user: strict Zero-Trust isolation
@@ -606,7 +611,7 @@ describe('localFirstSync queue, coalescing, overlays, and background promotion',
     ).toEqual([]);
 
     // Once queue is empty and server confirms absence past minAgeMs, tombstone is cleaned up
-    sharedStorage.removeItem('webbee_desktop_local_mutations_v1');
+    deleteKvSync('webbee_desktop_local_mutations_v1', ['webbee_desktop_local_mutations_v1']);
     syncLocalMutationsFromStorage('webbee_desktop_local_mutations_v1');
     const pruned = pruneConfirmedAbsentTombstones('conversation', new Set(['c_keep']), {
       minAgeMs: 15_000,

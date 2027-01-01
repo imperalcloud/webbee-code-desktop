@@ -11,9 +11,10 @@
 
 import { isTauriEnvironment } from './bridge';
 import {
+  deleteKvSync,
+  getKvSync,
   loadOrMigrateKvJson,
-  scrubLegacyLocalStorageKeys,
-  writeKvJson,
+  setKvSync,
 } from './kvState';
 
 export interface ChatPinExcerpt {
@@ -78,16 +79,7 @@ function excerptsKey(owner: string): string {
   return owner === 'anon' ? CHAT_PIN_EXCERPTS_ATTR_KEY : `${CHAT_PIN_EXCERPTS_ATTR_KEY}:${owner}`;
 }
 
-function getStorage(): Storage | null {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      return window.localStorage;
-    }
-  } catch {
-    // ignore storage access errors
-  }
-  return null;
-}
+const touchedKvKeys = new Set<string>();
 
 function notify(): void {
   revision += 1;
@@ -180,46 +172,29 @@ function ensureHydrated(): void {
   hydratedOwner = activeOwner;
   pinsByConv = {};
   excerptsByConv = {};
-  const ls = getStorage();
-  if (!ls) return;
-  try {
-    const scopedPins = ls.getItem(pinsKey(activeOwner));
-    const legacyPins = activeOwner !== 'anon' ? ls.getItem(CHAT_PINS_ATTR_KEY) : null;
-    if (scopedPins) pinsByConv = parseChatPinsMap(scopedPins);
-    else if (legacyPins) pinsByConv = parseChatPinsMap(legacyPins);
-
-    const scopedEx = ls.getItem(excerptsKey(activeOwner));
-    const legacyEx = activeOwner !== 'anon' ? ls.getItem(CHAT_PIN_EXCERPTS_ATTR_KEY) : null;
-    if (scopedEx) excerptsByConv = parseChatPinExcerptsMap(scopedEx);
-    else if (legacyEx) excerptsByConv = parseChatPinExcerptsMap(legacyEx);
-  } catch {
-    // ignore storage errors
-  }
+  const pKey = pinsKey(activeOwner);
+  const eKey = excerptsKey(activeOwner);
+  const legacyPinKeys = activeOwner !== 'anon' ? [pKey, CHAT_PINS_ATTR_KEY] : [CHAT_PINS_ATTR_KEY];
+  const legacyExcerptKeys =
+    activeOwner !== 'anon' ? [eKey, CHAT_PIN_EXCERPTS_ATTR_KEY] : [CHAT_PIN_EXCERPTS_ATTR_KEY];
+  const loadedPins = getKvSync<ChatPinsMap>(pKey, legacyPinKeys, (raw) => parseChatPinsMap(raw));
+  if (loadedPins) pinsByConv = loadedPins;
+  const loadedEx = getKvSync<ChatPinExcerptsMap>(eKey, legacyExcerptKeys, (raw) =>
+    parseChatPinExcerptsMap(raw)
+  );
+  if (loadedEx) excerptsByConv = loadedEx;
 }
 
 function writeLocalStorage(): void {
-  if (activeOwner !== 'anon') {
-    void writeKvJson(CHAT_PINS_ATTR_KEY, pinsByConv).catch(() => {});
-    void writeKvJson(CHAT_PIN_EXCERPTS_ATTR_KEY, excerptsByConv).catch(() => {});
-  }
-  // Zero-Trust: in Tauri Desktop runtime, business data lives strictly in per-user SQLite kv_state, never localStorage.
-  if (isTauriEnvironment()) {
-    scrubLegacyLocalStorageKeys([
-      pinsKey(activeOwner),
-      excerptsKey(activeOwner),
-      CHAT_PINS_ATTR_KEY,
-      CHAT_PIN_EXCERPTS_ATTR_KEY,
-    ]);
-    return;
-  }
-  const ls = getStorage();
-  if (!ls) return;
-  try {
-    ls.setItem(pinsKey(activeOwner), JSON.stringify(pinsByConv));
-    ls.setItem(excerptsKey(activeOwner), JSON.stringify(excerptsByConv));
-  } catch {
-    // ignore quota errors
-  }
+  const pKey = pinsKey(activeOwner);
+  const eKey = excerptsKey(activeOwner);
+  touchedKvKeys.add(pKey);
+  touchedKvKeys.add(eKey);
+  const legacyPinKeys = activeOwner !== 'anon' ? [pKey, CHAT_PINS_ATTR_KEY] : [CHAT_PINS_ATTR_KEY];
+  const legacyExcerptKeys =
+    activeOwner !== 'anon' ? [eKey, CHAT_PIN_EXCERPTS_ATTR_KEY] : [CHAT_PIN_EXCERPTS_ATTR_KEY];
+  setKvSync(pKey, pinsByConv, legacyPinKeys);
+  setKvSync(eKey, excerptsByConv, legacyExcerptKeys);
 }
 
 /**
@@ -230,16 +205,25 @@ export async function hydrateChatPinsFromKvState(): Promise<boolean> {
   if (activeOwner === 'anon') return false;
   const ownerAtStart = activeOwner;
   try {
+    const pKey = pinsKey(ownerAtStart);
+    const eKey = excerptsKey(ownerAtStart);
     const [kvPins, kvExcerpts] = await Promise.all([
       loadOrMigrateKvJson<ChatPinsMap>(
-        CHAT_PINS_ATTR_KEY,
-        [pinsKey(ownerAtStart), CHAT_PINS_ATTR_KEY],
+        pKey,
+        [pKey, CHAT_PINS_ATTR_KEY],
         (raw) => parseChatPinsMap(raw)
+      ).then(async (v) =>
+        v ?? (await loadOrMigrateKvJson<ChatPinsMap>(CHAT_PINS_ATTR_KEY, [], (raw) => parseChatPinsMap(raw)))
       ),
       loadOrMigrateKvJson<ChatPinExcerptsMap>(
-        CHAT_PIN_EXCERPTS_ATTR_KEY,
-        [excerptsKey(ownerAtStart), CHAT_PIN_EXCERPTS_ATTR_KEY],
+        eKey,
+        [eKey, CHAT_PIN_EXCERPTS_ATTR_KEY],
         (raw) => parseChatPinExcerptsMap(raw)
+      ).then(async (v) =>
+        v ??
+        (await loadOrMigrateKvJson<ChatPinExcerptsMap>(CHAT_PIN_EXCERPTS_ATTR_KEY, [], (raw) =>
+          parseChatPinExcerptsMap(raw)
+        ))
       ),
     ]);
     if (activeOwner !== ownerAtStart) return false;
@@ -559,6 +543,10 @@ export function resetChatPinsForTests(): void {
     clearTimeout(syncTimer);
     syncTimer = null;
   }
+  for (const key of Array.from(touchedKvKeys)) {
+    deleteKvSync(key);
+  }
+  touchedKvKeys.clear();
   activeOwner = 'anon';
   hydratedOwner = null;
   pinsByConv = {};

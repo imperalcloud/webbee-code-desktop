@@ -7,6 +7,7 @@ import { listOutbox } from '../lib/outbox';
 import { sendWebbeeOsNotification } from '../lib/notifications';
 import { tx } from '../lib/i18n';
 import { useI18n } from '../lib/ui-helpers';
+import { getKvStringSync, setKvStringSync } from '../lib/kvState';
 import { Button, Checkbox, IconButton } from '@imperal/ui-kit/controls';
 
 /**
@@ -40,7 +41,7 @@ export const QuitGuard: React.FC = () => {
       setJobs(running);
       setWaiting(outbox);
       const idle = h.length === 0 && running.length === 0 && outbox === 0;
-      if (idle && localStorage.getItem(NO_ASK_KEY) === '1') {
+      if (idle && getKvStringSync(NO_ASK_KEY, [NO_ASK_KEY]) === '1') {
         void invokeCommand('app_quit_now');
         return;
       }
@@ -48,8 +49,8 @@ export const QuitGuard: React.FC = () => {
       setOpen(true);
     });
     const hidden = listenEvent<void>('app-window-hidden', () => {
-      if (localStorage.getItem(HIDDEN_TOLD_KEY) === '1') return;
-      localStorage.setItem(HIDDEN_TOLD_KEY, '1');
+      if (getKvStringSync(HIDDEN_TOLD_KEY, [HIDDEN_TOLD_KEY]) === '1') return;
+      setKvStringSync(HIDDEN_TOLD_KEY, '1', [HIDDEN_TOLD_KEY]);
       void sendWebbeeOsNotification(
         tx('quitGuard.webbee_keeps_working'),
         tx('quitGuard.the_window_is_closed_agents'),
@@ -81,7 +82,7 @@ export const QuitGuard: React.FC = () => {
     setBusy(true);
     // the commands agents wait for become jobs first, so quitting does not stop them
     for (const sid of new Set(held.map((h) => h.session_id))) await sendToBackground(sid).catch(() => []);
-    if (idle && noAsk) localStorage.setItem(NO_ASK_KEY, '1');
+    if (idle && noAsk) setKvStringSync(NO_ASK_KEY, '1', [NO_ASK_KEY]);
     await invokeCommand('app_quit_now');
   };
   const quitStopAll = async () => {

@@ -18,10 +18,10 @@
 
 import type { AgentMode, ModelTier, OrchestraRoom } from '@imperal/ui-kit/work';
 import { hasAccessCapability, isAccessSharedIn, type ResourceAccessLike } from './accessContract';
-import { isTauriEnvironment } from './bridge';
 import {
+  getKvSync,
   readKvJson,
-  scrubLegacyLocalStorageKeys,
+  setKvSync,
   writeKvJson,
 } from './kvState';
 import { localDb } from './localDb';
@@ -131,53 +131,43 @@ function loadOwnerMap(owner: string): Record<string, PersistedComposerPrefs> {
   const cached = memoryCache.get(owner);
   if (cached) return cached;
 
-  let parsed: Record<string, PersistedComposerPrefs> = {};
-  if (typeof window !== 'undefined') {
-    try {
-      const raw = window.localStorage.getItem(storageKeyForOwner(owner));
-      if (raw) {
-        const obj = JSON.parse(raw);
-        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-          parsed = obj as Record<string, PersistedComposerPrefs>;
-        }
+  const ownerKey = storageKeyForOwner(owner);
+  const parsed: Record<string, PersistedComposerPrefs> = {
+    ...(getKvSync<Record<string, PersistedComposerPrefs>>(ownerKey, [ownerKey], (raw) =>
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, PersistedComposerPrefs>)
+        : null
+    ) ?? {}),
+  };
+
+  // One-way migration of legacy tandem map if present
+  const legacyObj = getKvSync<Record<string, ComposerTandemRecord>>(
+    LEGACY_TANDEM_STORAGE_KEY,
+    [LEGACY_TANDEM_STORAGE_KEY],
+    (raw) =>
+      raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? (raw as Record<string, ComposerTandemRecord>)
+        : null
+  );
+  if (legacyObj) {
+    for (const [k, v] of Object.entries(legacyObj)) {
+      if (!parsed[k]?.tandem && v && typeof v === 'object' && typeof v.agentId === 'string') {
+        parsed[k] = {
+          ...(parsed[k] ?? { updatedAt: Date.now() }),
+          tandem: v,
+          updatedAt: parsed[k]?.updatedAt ?? Date.now(),
+        };
       }
-      // One-way migration of legacy tandem map if present
-      const legacyRaw = window.localStorage.getItem(LEGACY_TANDEM_STORAGE_KEY);
-      if (legacyRaw) {
-        const legacyObj = JSON.parse(legacyRaw);
-        if (legacyObj && typeof legacyObj === 'object' && !Array.isArray(legacyObj)) {
-          for (const [k, v] of Object.entries(legacyObj as Record<string, ComposerTandemRecord>)) {
-            if (!parsed[k]?.tandem && v && typeof v === 'object' && typeof v.agentId === 'string') {
-              parsed[k] = {
-                ...(parsed[k] ?? { updatedAt: Date.now() }),
-                tandem: v,
-                updatedAt: parsed[k]?.updatedAt ?? Date.now(),
-              };
-            }
-          }
-        }
-      }
-    } catch {
-      parsed = {};
     }
   }
+
   memoryCache.set(owner, parsed);
   return parsed;
 }
 
 function persistOwnerMap(owner: string, map: Record<string, PersistedComposerPrefs>): void {
   memoryCache.set(owner, map);
-  // Zero-Trust: in Tauri Desktop runtime, business prefs live strictly in per-user SQLite kv_state, never localStorage.
-  if (isTauriEnvironment()) {
-    scrubLegacyLocalStorageKeys([storageKeyForOwner(owner), LEGACY_TANDEM_STORAGE_KEY]);
-    return;
-  }
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(storageKeyForOwner(owner), JSON.stringify(map));
-  } catch {
-    // ignore storage quota errors
-  }
+  setKvSync(storageKeyForOwner(owner), map, [storageKeyForOwner(owner), LEGACY_TANDEM_STORAGE_KEY]);
 }
 
 export function getLocalComposerPrefs(scopeKey: string): PersistedComposerPrefs | null {

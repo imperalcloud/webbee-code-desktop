@@ -48,6 +48,7 @@ import { AppIcon } from '@imperal/ui-kit/shell';
 import { togglePinned } from './lib/pinnedApps';
 import { TierChangeNotice } from './components/TierChangeNotice';
 import { listServerConnections, queueServerTrayAction } from './lib/serverConnections';
+import { getKvStringSync, setKvStringSync } from './lib/kvState';
 import { prewarmLocalWork, startJobReporter } from './lib/localJobs';
 import { prewarmAgentsRoom, resetAgentsRoomCache } from './features/agents/AgentsRoomView';
 import { loadAccountVoice } from './lib/voicePrefs';
@@ -641,7 +642,7 @@ export function App() {
         }
       })
       .catch(() => {
-        const storedGw = localStorage.getItem('imp_gateway_url');
+        const storedGw = getKvStringSync('imp_gateway_url', ['imp_gateway_url']);
         if (storedGw) api.setBaseUrl(storedGw);
       })
       .finally(() => {
@@ -1084,11 +1085,7 @@ export function App() {
         window.dispatchEvent(new CustomEvent('webbee-voice-speed-changed', { detail: normalizeVoiceSpeed(v.speed) }));
       }
       if (v.reply_mode) {
-        try {
-          window.localStorage.setItem('webbee_voice_reply_mode_pref', v.reply_mode);
-        } catch {
-          // storage full: the views read the account on their own load
-        }
+        setKvStringSync('webbee_voice_reply_mode_pref', v.reply_mode, ['webbee_voice_reply_mode_pref']);
         window.dispatchEvent(new CustomEvent('webbee-voice-reply-pref-changed', { detail: { reply_mode: v.reply_mode, voice: v.voice } }));
       }
     });
