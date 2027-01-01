@@ -1,3 +1,6 @@
+# Keep SVG assets strictly LF across Windows/macOS/Linux so asset hashes stay deterministic
+*.svg text eol=lf
+
 # Exclude local screenshots, logs, internal docs, and debug artifacts from git archive / GitHub source releases
 screenshots export-ignore
 screenshots/ export-ignore

@@ -195,8 +195,14 @@ describe('Webbee notifications (sound + OS notification)', () => {
 
   it('ships canonical Webbee v2 brand icons for web notifications, desktop bundles, and Linux shortcuts (never legacy logo)', () => {
     const repoRoot = resolve(process.cwd());
-    const sha12 = (rel: string) =>
-      createHash('sha256').update(readFileSync(resolve(repoRoot, rel))).digest('hex').slice(0, 12);
+    const sha12 = (rel: string) => {
+      const raw = readFileSync(resolve(repoRoot, rel));
+      // Normalize CRLF -> LF for text SVG assets so Windows checkouts with core.autocrlf=true match canonical LF hashes.
+      const normalized = rel.endsWith('.svg')
+        ? Buffer.from(raw.toString('utf8').replace(/\r\n/g, '\n'), 'utf8')
+        : raw;
+      return createHash('sha256').update(normalized).digest('hex').slice(0, 12);
+    };
 
     // Canonical Webbee v2 notification & bundle assets (rejects legacy pre-v2 hashes)
     const legacyHashes = new Set(['34e994bcd5ef', '161042c1a52d', '67b6d3353209', '4b5a6882e22c']);
