@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   _resetNotificationDebounceForTests,
@@ -188,5 +191,39 @@ describe('Webbee notifications (sound + OS notification)', () => {
     } finally {
       fakeWindow.removeEventListener(WEBBEE_NOTIFICATION_CLICK_EVENT, onClickEvent);
     }
+  });
+
+  it('ships canonical Webbee v2 brand icons for web notifications, desktop bundles, and Linux shortcuts (never legacy logo)', () => {
+    const repoRoot = resolve(process.cwd());
+    const sha12 = (rel: string) =>
+      createHash('sha256').update(readFileSync(resolve(repoRoot, rel))).digest('hex').slice(0, 12);
+
+    // Canonical Webbee v2 notification & bundle assets (rejects legacy pre-v2 hashes)
+    const legacyHashes = new Set(['34e994bcd5ef', '161042c1a52d', '67b6d3353209', '4b5a6882e22c']);
+    const canonicalAssets: Record<string, string> = {
+      'public/icons/webbee.png': 'a675551f7df7',
+      'public/icons/webbee.svg': '93aabc40be2e',
+      'src-tauri/icons/32x32.png': 'b883ef7a6972',
+      'src-tauri/icons/128x128.png': '64889decefec',
+      'src-tauri/icons/128x128@2x.png': 'e1d343bc0433',
+      'src-tauri/icons/icon.png': '74feee5ecda2',
+      'src-tauri/icons/icon.ico': 'a90d86261750',
+      'src-tauri/icons/icon.icns': 'a778edd277b3',
+    };
+
+    for (const [relPath, expectedPrefix] of Object.entries(canonicalAssets)) {
+      const actual = sha12(relPath);
+      expect(legacyHashes.has(actual), `${relPath} must not contain legacy Webbee logo`).toBe(false);
+      expect(actual, `${relPath} must match canonical Webbee v2 asset`).toBe(expectedPrefix);
+    }
+
+    const svgText = readFileSync(resolve(repoRoot, 'public/icons/webbee.svg'), 'utf8');
+    expect(svgText).toContain('<svg');
+    expect(svgText).not.toContain('data:image/png;base64');
+
+    const indexHtml = readFileSync(resolve(repoRoot, 'index.html'), 'utf8');
+    expect(indexHtml).toContain('href="/icons/webbee.svg"');
+    expect(indexHtml).toContain('href="/icons/webbee.png"');
+    expect(WEBBEE_NOTIFICATION_ICON_URL).toBe('/icons/webbee.png');
   });
 });

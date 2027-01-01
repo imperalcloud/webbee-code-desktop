@@ -1147,6 +1147,11 @@ fi
 
 if [ "$REPLACED" -eq 1 ]; then
   /usr/bin/xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+  /usr/bin/touch "$TARGET_APP" 2>/dev/null || true
+  LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  if [ -x "$LSREG" ]; then
+    "$LSREG" -f "$TARGET_APP" >> "$LOG_FILE" 2>&1 || true
+  fi
   rm -f "$META" "$ARCHIVE" "$ERR_FILE" 2>/dev/null || true
   rm -rf "$EXTRACT_DIR" 2>/dev/null || true
   log "Cleaned up staged artifacts after successful update"
@@ -1709,7 +1714,9 @@ d=$(mktemp -d)
 trap 'rm -rf "$d"' EXIT
 cp -- "$1" "$d/pkg"
 printf '%s  %s\n' "$2" "$d/pkg" | sha256sum -c --status || exit 3
-if [ "$3" = deb ]; then dpkg -i "$d/pkg"; else rpm -U --replacepkgs "$d/pkg"; fi"#
+if [ "$3" = deb ]; then dpkg -i "$d/pkg"; else rpm -U --replacepkgs "$d/pkg"; fi
+if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -f -q -t /usr/share/icons/hicolor || true; fi
+if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database -q /usr/share/applications || true; fi"#
 }
 
 /// Installs the staged .deb / .rpm through pkexec (the desktop's own password window)
@@ -1815,6 +1822,8 @@ mod tests {
         let ok = std::process::Command::new("/bin/sh").arg("-n").arg("-c").arg(script).status().unwrap();
         assert!(ok.success());
         assert!(script.contains("sha256sum -c") && script.contains("mktemp -d"));
+        assert!(script.contains("gtk-update-icon-cache -f -q -t /usr/share/icons/hicolor"));
+        assert!(script.contains("update-desktop-database -q /usr/share/applications"));
         // a copy that differs from the verified hash is refused with exit 3, nothing is installed
         let dir = std::env::temp_dir().join(format!("webbee-pkg-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -1828,6 +1837,32 @@ mod tests {
             assert_eq!(st.code(), Some(3));
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_macos_update_script_refreshes_launch_services_icon_cache() {
+        let script = build_macos_update_script(
+            4242,
+            Path::new("/tmp/extracted/Webbee Desktop.app"),
+            Path::new("/Applications/Webbee Desktop.app"),
+            Path::new("/tmp/staged.tar.gz"),
+            Path::new("/tmp/extracted"),
+            Path::new("/tmp/meta.json"),
+            Path::new("/tmp/update.sh"),
+            Path::new("/tmp/update.log"),
+            Path::new("/tmp/update.err"),
+            "",
+        );
+        let ok = std::process::Command::new("/bin/sh")
+            .arg("-n")
+            .arg("-c")
+            .arg(&script)
+            .status()
+            .unwrap();
+        assert!(ok.success(), "macOS update script must be valid POSIX sh");
+        assert!(script.contains("/usr/bin/touch \"$TARGET_APP\""));
+        assert!(script.contains("lsregister"));
+        assert!(script.contains("\"$LSREG\" -f \"$TARGET_APP\""));
     }
 
     #[test]

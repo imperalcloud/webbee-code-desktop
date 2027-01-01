@@ -493,12 +493,31 @@ fn sanitize_linux_accessibility_bus() {
 }
 
 /// Webbee's face for the Linux desktop shell (owner 12-13: KDE showed the Wayland "W" in the window frame and
-/// notifications came without the avatar). The shell finds a window's icon through a .desktop entry named like the
-/// window's app id; the installers name theirs differently and an AppImage has none. So at every start the app puts
-/// its avatar and hidden entries for both possible app ids (binary name and bundle id) into the user's folders.
-/// Works the same on KDE, GNOME, XFCE, X11 and Wayland; nothing is rewritten when it is already right.
+/// notifications came without the avatar; owner 01-01: some Linux distros still showed the old icon in shortcuts
+/// and system notifications when another hicolor size or icon-theme.cache held a stale copy).
+/// At every start the app ensures ALL standard hicolor sizes (32, 128, 256, 512, scalable SVG), pixmaps fallback,
+/// and hidden .desktop entries for both app ids (binary name and bundle id) hold the canonical Webbee v2 logo.
+/// Nothing is rewritten when already up to date; whenever any file changes, desktop/icon caches are refreshed.
 pub const LINUX_APP_IDS: [&str; 2] = ["webbee-code-desktop", "io.imperal.webbee.desktop"];
+const WEBBEE_ICON_32_PNG: &[u8] = include_bytes!("../icons/32x32.png");
+const WEBBEE_ICON_128_PNG: &[u8] = include_bytes!("../icons/128x128.png");
 const WEBBEE_ICON_PNG: &[u8] = include_bytes!("../icons/128x128@2x.png");
+const WEBBEE_ICON_512_PNG: &[u8] = include_bytes!("../icons/icon.png");
+const WEBBEE_ICON_SVG: &[u8] = include_bytes!("../../public/icons/webbee.svg");
+
+const LINUX_HICOLOR_PNG_SIZES: [(&str, &[u8]); 4] = [
+    ("32x32", WEBBEE_ICON_32_PNG),
+    ("128x128", WEBBEE_ICON_128_PNG),
+    ("256x256", WEBBEE_ICON_PNG),
+    ("512x512", WEBBEE_ICON_512_PNG),
+];
+
+/// Non-canonical hicolor size buckets that older installs or AppImage integrators may have populated
+/// with an outdated Webbee logo. Removing stale files here lets the desktop shell resolve our canonical
+/// v2 PNGs or scalable SVG instead of falling back to an old cached size.
+const LINUX_STALE_HICOLOR_SIZES: [&str; 7] = [
+    "16x16", "22x22", "24x24", "48x48", "64x64", "96x96", "192x192",
+];
 
 pub fn linux_desktop_entry(app_id: &str, exec: &str, icon_path: &str) -> String {
     format!(
@@ -506,19 +525,102 @@ pub fn linux_desktop_entry(app_id: &str, exec: &str, icon_path: &str) -> String 
     )
 }
 
-fn write_if_changed(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_if_changed(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<bool> {
     if std::fs::read(path).map(|old| old == bytes).unwrap_or(false) {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(path, bytes)
+    std::fs::write(path, bytes)?;
+    Ok(true)
 }
 
 /// Where the avatar lives for notifications (absolute path, so no icon theme lookup is needed).
 pub fn linux_icon_path() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("icons/hicolor/256x256/apps").join(format!("{}.png", LINUX_APP_IDS[0])))
+}
+
+/// Writes all canonical Webbee v2 icons (32/128/256/512 PNG, scalable SVG, pixmaps fallback)
+/// and hidden `.desktop` entries under `data_dir`. Returns `true` if any file was created or updated.
+pub fn install_linux_desktop_identity_in(data_dir: &std::path::Path, exec: &str) -> bool {
+    let mut any_changed = false;
+    let hicolor = data_dir.join("icons/hicolor");
+
+    for id in LINUX_APP_IDS {
+        let mut primary_icon = hicolor.join("256x256/apps").join(format!("{id}.png"));
+        for (size_dir, bytes) in LINUX_HICOLOR_PNG_SIZES {
+            let icon = hicolor.join(size_dir).join("apps").join(format!("{id}.png"));
+            match write_if_changed(&icon, bytes) {
+                Ok(changed) => {
+                    any_changed |= changed;
+                    if size_dir == "256x256" {
+                        primary_icon = icon;
+                    }
+                }
+                Err(e) => eprintln!("[desktop] icon {}: {e}", icon.display()),
+            }
+        }
+
+        let scalable = hicolor.join("scalable/apps").join(format!("{id}.svg"));
+        match write_if_changed(&scalable, WEBBEE_ICON_SVG) {
+            Ok(changed) => any_changed |= changed,
+            Err(e) => eprintln!("[desktop] svg icon {}: {e}", scalable.display()),
+        }
+
+        for stale_size in LINUX_STALE_HICOLOR_SIZES {
+            let stale_icon = hicolor.join(stale_size).join("apps").join(format!("{id}.png"));
+            if stale_icon.exists() && std::fs::remove_file(&stale_icon).is_ok() {
+                any_changed = true;
+            }
+        }
+
+        let pixmap = data_dir.join("pixmaps").join(format!("{id}.png"));
+        match write_if_changed(&pixmap, WEBBEE_ICON_PNG) {
+            Ok(changed) => any_changed |= changed,
+            Err(e) => eprintln!("[desktop] pixmap {}: {e}", pixmap.display()),
+        }
+
+        let entry = linux_desktop_entry(id, exec, &primary_icon.to_string_lossy());
+        let file = data_dir.join("applications").join(format!("{id}.desktop"));
+        match write_if_changed(&file, entry.as_bytes()) {
+            Ok(changed) => any_changed |= changed,
+            Err(e) => eprintln!("[desktop] entry {}: {e}", file.display()),
+        }
+    }
+
+    any_changed
+}
+
+#[cfg(target_os = "linux")]
+fn refresh_linux_icon_and_desktop_caches(data_dir: &std::path::Path) {
+    let hicolor = data_dir.join("icons/hicolor");
+    let apps_dir = data_dir.join("applications");
+    // Drop stale user icon-theme.cache so shells without gtk-update-icon-cache never serve an old logo.
+    let cache_file = hicolor.join("icon-theme.cache");
+    if cache_file.exists() {
+        let _ = std::fs::remove_file(&cache_file);
+    }
+    // Refresh GTK/KDE/freedesktop caches asynchronously so startup stays instant.
+    std::thread::spawn(move || {
+        let _ = std::process::Command::new("gtk-update-icon-cache")
+            .args(["-f", "-q", "-t"])
+            .arg(&hicolor)
+            .status();
+        let _ = std::process::Command::new("update-desktop-database")
+            .arg("-q")
+            .arg(&apps_dir)
+            .status();
+        if std::process::Command::new("kbuildsycoca6")
+            .arg("--noincremental")
+            .status()
+            .is_err()
+        {
+            let _ = std::process::Command::new("kbuildsycoca5")
+                .arg("--noincremental")
+                .status();
+        }
+    });
 }
 
 pub fn ensure_linux_desktop_identity() {
@@ -530,17 +632,20 @@ pub fn ensure_linux_desktop_identity() {
             .filter(|p| !p.is_empty())
             .or_else(|| std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned()))
             .unwrap_or_else(|| LINUX_APP_IDS[0].to_string());
-        for id in LINUX_APP_IDS {
-            let icon = data.join("icons/hicolor/256x256/apps").join(format!("{id}.png"));
-            if let Err(e) = write_if_changed(&icon, WEBBEE_ICON_PNG) {
-                eprintln!("[desktop] icon {}: {e}", icon.display());
-                continue;
+        let changed = install_linux_desktop_identity_in(&data, &exec);
+        let cache_stale = {
+            let cache = data.join("icons/hicolor/icon-theme.cache");
+            let icon = data.join("icons/hicolor/256x256/apps").join(format!("{}.png", LINUX_APP_IDS[0]));
+            match (
+                std::fs::metadata(&cache).and_then(|m| m.modified()),
+                std::fs::metadata(&icon).and_then(|m| m.modified()),
+            ) {
+                (Ok(cache_t), Ok(icon_t)) => cache_t < icon_t,
+                _ => false,
             }
-            let entry = linux_desktop_entry(id, &exec, &icon.to_string_lossy());
-            let file = data.join("applications").join(format!("{id}.desktop"));
-            if let Err(e) = write_if_changed(&file, entry.as_bytes()) {
-                eprintln!("[desktop] entry {}: {e}", file.display());
-            }
+        };
+        if changed || cache_stale {
+            refresh_linux_icon_and_desktop_caches(&data);
         }
     }
 }
@@ -1042,6 +1147,10 @@ pub async fn send_os_notification(
         tokio::task::spawn_blocking(move || -> Result<bool, String> {
             #[cfg(target_os = "linux")]
             {
+                // Ensure the canonical v2 icon file is present on disk before notifying.
+                if linux_icon_path().map(|p| !p.is_file()).unwrap_or(false) {
+                    ensure_linux_desktop_identity();
+                }
                 let mut cmd = std::process::Command::new("notify-send");
                 // the avatar by absolute path + the entry that names the app: right on any shell
                 let icon_arg = format!(
@@ -1136,19 +1245,52 @@ mod tests {
         assert!(e.contains("Icon=/home/u/.local/share/icons/hicolor/256x256/apps/webbee-code-desktop.png"));
         assert!(e.contains("Exec=\"/opt/Webbee.AppImage\" %U"));
         assert!(e.contains("NoDisplay=true"));
-        assert!(!WEBBEE_ICON_PNG.is_empty() && WEBBEE_ICON_PNG.starts_with(&[0x89, b'P', b'N', b'G']));
+        for (_, bytes) in LINUX_HICOLOR_PNG_SIZES {
+            assert!(!bytes.is_empty() && bytes.starts_with(&[0x89, b'P', b'N', b'G']));
+        }
+        let svg_text = std::str::from_utf8(WEBBEE_ICON_SVG).expect("valid utf8 svg");
+        assert!(svg_text.contains("<svg") && !svg_text.contains("data:image/png;base64"));
+    }
+
+    #[test]
+    fn linux_desktop_identity_installs_all_v2_sizes_svg_and_is_idempotent() {
+        let dir = std::env::temp_dir().join(format!("webbee-linux-id-{}", uuid::Uuid::new_v4()));
+        // Plant a stale legacy 48x48 icon to verify cleanup.
+        let stale = dir.join("icons/hicolor/48x48/apps/webbee-code-desktop.png");
+        std::fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        std::fs::write(&stale, b"stale-old-logo").unwrap();
+
+        assert!(install_linux_desktop_identity_in(&dir, "/opt/Webbee.AppImage"));
+        assert!(!stale.exists(), "stale non-canonical size icon must be removed");
+        for id in LINUX_APP_IDS {
+            for (size, expected) in LINUX_HICOLOR_PNG_SIZES {
+                let p = dir.join("icons/hicolor").join(size).join("apps").join(format!("{id}.png"));
+                assert_eq!(std::fs::read(&p).unwrap(), expected, "missing/mismatch {size} for {id}");
+            }
+            let svg = dir.join("icons/hicolor/scalable/apps").join(format!("{id}.svg"));
+            assert_eq!(std::fs::read(&svg).unwrap(), WEBBEE_ICON_SVG);
+            let pixmap = dir.join("pixmaps").join(format!("{id}.png"));
+            assert_eq!(std::fs::read(&pixmap).unwrap(), WEBBEE_ICON_PNG);
+            let desktop = dir.join("applications").join(format!("{id}.desktop"));
+            let content = std::fs::read_to_string(&desktop).unwrap();
+            assert!(content.contains(&format!("StartupWMClass={id}")));
+            assert!(content.contains(&format!("256x256/apps/{id}.png")));
+        }
+        // Second run must report no changes (idempotent, zero unnecessary cache rebuilds).
+        assert!(!install_linux_desktop_identity_in(&dir, "/opt/Webbee.AppImage"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn write_if_changed_leaves_a_right_file_alone() {
         let dir = std::env::temp_dir().join(format!("webbee-wic-{}", std::process::id()));
         let f = dir.join("a/b.txt");
-        write_if_changed(&f, b"one").unwrap();
+        assert!(write_if_changed(&f, b"one").unwrap());
         let m1 = std::fs::metadata(&f).unwrap().modified().unwrap();
         std::thread::sleep(std::time::Duration::from_millis(20));
-        write_if_changed(&f, b"one").unwrap();
+        assert!(!write_if_changed(&f, b"one").unwrap());
         assert_eq!(std::fs::metadata(&f).unwrap().modified().unwrap(), m1);
-        write_if_changed(&f, b"two").unwrap();
+        assert!(write_if_changed(&f, b"two").unwrap());
         assert_eq!(std::fs::read(&f).unwrap(), b"two");
         let _ = std::fs::remove_dir_all(&dir);
     }
